@@ -19,6 +19,4 @@ def read_answer(path: Path) -> str:
 
 if __name__ == "__main__":
     gold = json.loads(Path(__file__).with_name("answer.json").read_text())["answer"]
-    reward = score(read_answer(Path("/app/answer.txt")), gold)
-    Path("/logs/verifier/reward.txt").write_text(f"{reward}\n")
-    raise SystemExit(0 if reward else 1)
+    print(score(read_answer(Path("/app/answer.txt")), gold))

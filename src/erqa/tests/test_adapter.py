@@ -3,6 +3,7 @@ import hashlib
 import json
 import runpy
 import struct
+import subprocess
 import tomllib
 from unittest.mock import patch
 
@@ -133,3 +134,23 @@ def test_exact_match(tmp_path):
     link = tmp_path / "link"
     link.symlink_to(path)
     assert read(link) == ""
+
+
+@pytest.mark.parametrize(
+    ("output", "status", "expected"),
+    [
+        ("echo 1", 0, "1\n"),
+        ("echo 0", 1, "0\n"),
+        ("echo invalid", 2, None),
+        ("exit 3", 3, None),
+    ],
+)
+def test_reward_file(tmp_path, output, status, expected):
+    script = (TEMPLATE / "tests/test.sh").read_text()
+    reward = tmp_path / "reward.txt"
+    script = script.replace("python3 -I /tests/verify.py", output).replace(
+        "/logs/verifier/reward.txt", "reward.txt"
+    )
+    result = subprocess.run(["sh", "-c", script], cwd=tmp_path, check=False)
+    assert result.returncode == status
+    assert (reward.read_text() if reward.exists() else None) == expected
