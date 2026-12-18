@@ -1,0 +1,41 @@
+tfrecord_index,example_sha256,question_type,image_count,visual_indices,layout
+1,31889f6824404bd815f46614dabf89773a5b768d7e9d409607d0a8c22247bc62,Action Reasoning,1,[0],zeros
+13,8a39309f10ef83db194d601a02acb476e465aa477ede2b5bc2c9486a6a85d592,State Estimation,1,[0],zeros
+41,135442e8d42a914058706f536667a032fedf507f562ea56f0226e74aa3e78106,Action Reasoning,1,[0],zeros
+45,a1a98b6709e29113e6af26cc4946d6fdb41debae95083b1bad1845a340968218,State Estimation,1,[0],zeros
+53,60490efe3e3bcbee690a16a76aad3b52d6623cea6212b040c83b0e472ae83cd3,State Estimation,1,[0],zeros
+88,3cae29107c8f13b46460cb075b4f3787aed8f1f0be7d19e4af5ddaab826d87d5,Task Reasoning,4,"[0, 0, 0, 0]",zeros
+129,18353c132a1a65ecbb1ec727366631200eedd50fdf5101de756cd7155119ab5d,Multi-view Reasoning,2,"[0, 0]",zeros
+136,d6f514054bd1f5dc9406c950ca138b8c3879a8b384e0f1d42eb826059933a411,Spatial Reasoning,1,[0],zeros
+145,def4ba7dd93852950b8a85fb6cc488453af98b77da6011582da45a24cd3a3b6f,Multi-view Reasoning,2,"[0, 0]",zeros
+149,60a2a7e0eea39e802be2517e856cc130ff90f16ca4010c975ba8ba302a54ca64,Spatial Reasoning,1,[0],zeros
+150,405e4644024a230ea22e5c44ebba89098e5dec9239821e64664f163f02fe2f84,Spatial Reasoning,1,[0],zeros
+154,c7016a9ad3d3773accd600d37d535a992093bb57c3ee3104ee9609137df3f2b0,Trajectory Reasoning,1,[],missing
+160,c393f67da40921b2660148af4b621fdfb66425021d371b6eebe0cfbf10f198dd,Spatial Reasoning,1,[],missing
+161,baa0492c058039a6079b6784af0cd82f2fd39a5cd79af5d3a398b6c643914b5f,Trajectory Reasoning,3,"[0, 0, 0]",zeros
+188,47ba3c44879a4fbf8a9e3907f97ae3ebe10e047f924386d3240b4a4b4ccecf3b,Action Reasoning,1,[],missing
+191,b8d6e01622cc6b0e179a26ded7ada2a75747caea78978240c346a72839b991b9,Action Reasoning,2,"[0, 0]",zeros
+194,ff0a1a809f8485934fc9c4d165f6d0ea651026e424bc65f1d9b24b0630332e60,Multi-view Reasoning,6,"[0, 0, 0, 0, 0, 0]",zeros
+206,88e0dbbbe582e699fae20bcc741247b290d3f1f3de176e487fc074fc6b6c80ed,Trajectory Reasoning,1,[],missing
+222,d1a5070137474a583779374c9d7d5956b63958f0b0ca356ac961e75acc37254a,Action Reasoning,1,[],missing
+228,70fbe634799547b874e4f1ff97b110a09a159a3291e99dfedba82a7ca0a6628a,Pointing,1,[],missing
+229,8f9ab586e15d06265749ea459d32f6f1c163edd8701dff85d0a4b337353f3527,Spatial Reasoning,2,"[0, 0]",zeros
+231,1c5274e72837fe3c203d86ab4ad8a64fd762f6e883572c9a4855b887ef04fd1a,Trajectory Reasoning,1,[],missing
+234,6a3195165d1521087012f7673054e2d0c7f9819b46927291b291680f7173ad38,Spatial Reasoning,2,"[84, 84]",interleaved
+245,f847f532a1867ac365b4fd5fb6e6f9f8eed76cfa0baf00c3b448156b2fe18b55,Action Reasoning,1,[],missing
+266,e8b844fbf972de42911a625c5e624b5d50fe9af43c598dd25a402f80e02437bf,Pointing,4,"[0, 10, 20, 30]",interleaved
+291,dded9642292e95e807e54b6691b39854eb1b3cd46fbd93b23648d83e1a811c58,Action Reasoning,1,[],missing
+292,373479e60c10d291146f7acc2fba502cd05894b2488c99dc25f52ad531f626e4,Pointing,1,[],missing
+310,5c328c18ca5ce28d5bccd022a6e1255009052082a9fb5ffbec52eac1b3077b49,State Estimation,2,"[215, 215]",interleaved
+319,ce709dc1d43a6832c678147639e64686858c51499aabc7493644a87002b4b5c6,Other,1,[],missing
+331,b4a63634a20324cc65e99c22b7f390c755998d234c1142d5a60b583e3162fb13,Task Reasoning,1,[],missing
+344,b6c8f46fcb65c2317e1282a4e5cbb6bdc4fa2bc6c48ce3f5feb8e8112739e0e7,Trajectory Reasoning,1,[],missing
+355,0af1387adb85efe7df0897f627720381c4add00fad0c9bb397222746eb462179,Spatial Reasoning,1,[],missing
+360,6c83be0ae7767a7e512fb1084346d88774cd90bdc960c44ad7e1cde5ed54ad59,State Estimation,1,[],missing
+361,ddce09af03ec4e4dd3ce69cd563dbffa539e27afe6ed5bb2491245fcafa27987,Spatial Reasoning,1,[],missing
+378,f8fd3a11808cb0edcc18c9a6084e5f51d1b89be1969f6676f209fc04cfa1f3c1,Action Reasoning,1,[],missing
+380,be759abdb7266d86b85b949f64ee49998301a63243f99b0cc69c07d25c55ac8d,Other,4,"[0, 0, 0, 0]",zeros
+384,f1be88799f935c9227523b0d1d09ce4b427585d7b6df8684bb519e7a9a58b9aa,State Estimation,1,[],missing
+385,6a86cef8420826e2e189e8dc722843426f05a6938eb2ee41788e04fa405b2918,Pointing,1,[],missing
+389,77543891254be51be272acdc4bcbd10e4c0d9c025a927327f6032b2dcaea5430,Trajectory Reasoning,1,[],missing
+395,91bc5ce7fcc0935fe5e31ef2ad80b5703a51fa696b5a294f85ebe62f133a630f,Trajectory Reasoning,1,[],missing

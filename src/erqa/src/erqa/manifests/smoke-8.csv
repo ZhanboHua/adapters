@@ -1,0 +1,9 @@
+tfrecord_index,example_sha256,question_type,image_count,visual_indices,layout
+0,1e822db3bc33aa60cf74b9bcecdea1fb63130f658fd573b4036120462a2b6c0d,Trajectory Reasoning,1,[0],zeros
+115,6d83fb45345e7ee5a53daded0e428c2ee5ad8fc042bca6c3e9989351992c7cb9,Other,4,"[0, 79, 79, 79]",interleaved
+151,8758547f4171d56cfe98f8b1ee1759cfc51b03bc2340b935da1f87a4e1bac0b6,State Estimation,1,[],missing
+167,5508af315fa1f2e4651bc9ae3a8c3d95875ad471d1ad452a7892156b4ea7d4df,Other,16,"[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]",zeros
+183,70cadabf137764db33d249895d346bb9917cf70aa41d873de25874e8f36a3bad,Spatial Reasoning,5,"[55, 62, 69, 76, 83]",interleaved
+186,527761bb7e684a48c104e4e7cdd2d9f8030d921ca24ede5f4c9d4819ecb5c6bf,Task Reasoning,4,"[0, 0, 0, 62]",interleaved
+193,05392e20cdda642c035b857c919aaf243287033c9f2a1ef89d2df840d856de04,Multi-view Reasoning,6,"[0, 0, 0, 0, 0, 0]",zeros
+372,ce8bb63b9a579b41ba3c68049b46a6f5c3f31cdec75dac8ad2a5bdfba6dd5907,State Estimation,1,[182],interleaved

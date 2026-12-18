@@ -1,0 +1,30 @@
+[
+  {
+    "adapter_name": "erqa",
+    "adapter_builders": ["Zhanbo Hua (92442787+ZhanboHua@users.noreply.github.com)"],
+    "original_benchmark": [
+      {
+        "split": "full",
+        "size": 400,
+        "harness": "llm",
+        "supported_agents": ["None"],
+        "adaptable": true,
+        "notes": "Google DeepMind ERQA, 5bba488252c5b345a43335bfb9239b6bf12bd91c. Direct multimodal API calls with exact-match grading."
+      }
+    ],
+    "harbor_adapter": [
+      {
+        "split": "full",
+        "adapted_benchmark_size": 400,
+        "parity_benchmark_size": 40,
+        "parity_sampling_rate": 0.1,
+        "registry_benchmark_size": 0,
+        "added_agents": ["erqa-direct@1.0.0"],
+        "parity_matching_agents": [],
+        "parity_unmatching_agents": [],
+        "parity_costs": null,
+        "notes": "Local dataset of 400 tasks. Registry publication and model parity are pending. The proposed 40-question split is fixed before model evaluation."
+      }
+    ]
+  }
+]

@@ -1,0 +1,39 @@
+[project]
+name = "harbor-erqa-adapter"
+version = "1.0.0"
+description = "Google DeepMind's Embodied Reasoning QA benchmark for Harbor"
+readme = "README.md"
+authors = [{ name = "Zhanbo Hua" }]
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "google-crc32c>=1.7",
+  "pillow==12.2.0",
+  "tensorflow==2.22.0",
+  "tqdm>=4.67",
+]
+
+[project.optional-dependencies]
+parity = [
+    "httpx>=0.28",
+    "harbor==0.29.0",
+    "google-genai>=3.11.1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff", "ty"]
+
+[project.scripts]
+erqa = "erqa.main:main"
+
+[build-system]
+requires = ["uv_build>=0.11.1,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "erqa"
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.ty.src]
+exclude = ["src/erqa/task-template"]

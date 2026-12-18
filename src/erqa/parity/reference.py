@@ -1,0 +1,152 @@
+"""Run the pinned upstream harness with a replaceable model transport."""
+
+import argparse
+import asyncio
+import base64
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from erqa.dataset import load_split, records, source_bytes
+from erqa.provider import MODELS, Route, query, request
+
+HARNESS = "2fb26aa3b0c343b729c1ef2a864e64c60d58a2a6eae57664437282330debc8de"
+
+
+def official(root: Path, split: str, respond):
+    """Retain upstream decoding, interleaving, PNG serialization and scoring."""
+    script = root / "eval_harness.py"
+    if hashlib.sha256(script.read_bytes()).hexdigest() != HARNESS:
+        raise ValueError("Unexpected ERQA evaluation harness")
+    data = source_bytes(root / "data/erqa.tfrecord")
+    items = load_split(data, split)
+    spec = importlib.util.spec_from_file_location("erqa_upstream", script)
+    if spec is None or spec.loader is None:
+        raise ImportError(script)
+    reference = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reference)
+    summary = []
+    failures = []
+    issued = 0
+
+    def capture(**kwargs):
+        nonlocal issued
+        if failures:
+            raise reference.ResourceExhaustedError("Previous request failed")
+        try:
+            parts = [
+                p["text"]
+                if p["type"] == "text"
+                else base64.b64decode(p["image_url"]["url"].split(",")[1])
+                for p in kwargs["messages"][0]["content"]
+            ]
+            text = respond(items[issued].index, parts)
+            issued += 1
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=text))]
+            )
+        except Exception as exc:
+            failures.append(exc)
+            raise
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=capture))
+    )
+    with TemporaryDirectory() as scratch:
+        source = Path(scratch) / "selected.tfrecord"
+        indices = {x.index for x in items}
+        with source.open("wb") as f:
+            for i, (frame, _) in enumerate(records(data)):
+                if i in indices:
+                    f.write(frame)
+        args = [
+            "eval_harness.py",
+            "--api",
+            "openai",
+            "--num_examples",
+            str(len(items)),
+            "--tfrecord_path",
+            str(source),
+            "--max_retries",
+            "1",
+            "--connection_retries",
+            "1",
+        ]
+        # The reference harness prints labels. Keep its stdout out of model logs.
+        with (
+            patch.object(sys, "argv", args),
+            patch.object(
+                reference,
+                "configure_openai_api",
+                return_value=([client], ["transport"]),
+            ),
+            patch.object(
+                reference,
+                "print_summary",
+                side_effect=lambda *args: summary.append(args[:2]),
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            reference.main()
+    if failures:
+        raise failures[0]
+    if issued != len(items) or len(summary) != 1 or summary[0][0] != len(items):
+        raise RuntimeError(
+            f"Missing upstream responses: {issued} issued, summary {summary}"
+        )
+    return summary[0]
+
+
+def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
+    """Resume an explicitly selected run only if existing requests still match."""
+    directory = output / split / model
+    directory.mkdir(parents=True, exist_ok=True)
+    route = Route.from_env(model)
+
+    def answer(index, parts):
+        path = directory / f"erqa-{index:04d}.json"
+        _, _, body = request(route, parts)
+        digest = hashlib.sha256(
+            json.dumps(body, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+        if path.exists():
+            receipt = json.loads(path.read_text())
+            if (
+                receipt["request_sha256"] != digest
+                or receipt["model"] != model
+                or receipt["protocol"] != route.protocol
+            ):
+                raise ValueError(f"Configuration changed at {index}")
+        else:
+            if not execute:
+                raise ValueError(
+                    f"No saved response at {index}. Use --execute only for an approved live run."
+                )
+            receipt = asyncio.run(query(route, parts))
+            with path.open("x") as f:
+                json.dump(receipt, f, indent=2)
+        return receipt["answer"]
+
+    total, correct = official(upstream, split, answer)
+    summary = {"total": total, "correct": correct, "accuracy": correct / total}
+    (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(summary)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--split", required=True, choices=["smoke", "parity"])
+    parser.add_argument("--model", required=True, choices=MODELS)
+    parser.add_argument(
+        "--execute", action="store_true", help="Send missing requests to the provider"
+    )
+    run(**vars(parser.parse_args()))
