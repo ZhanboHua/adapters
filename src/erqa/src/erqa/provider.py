@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 
 MODELS = {
-    "gemini-4-carbon": "gemini",
+    "gemini-4-neon": "gemini",
     "gpt-6.3-astra": "responses",
     "claude-fable-5-2": "messages",
     "deepseek-v4.1-flash": "chat",
@@ -26,6 +26,18 @@ class Route:
     protocol: str
     base_url: str
     key: str = field(repr=False)
+    expected_model: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.expected_model is not None and not self.expected_model.strip():
+            raise ValueError("Expected model ID cannot be blank")
+
+    def validate_model(self, resolved: object) -> None:
+        expected = self.model if self.expected_model is None else self.expected_model
+        if resolved != expected:
+            raise RuntimeError(
+                f"Missing or unexpected model ID (expected {expected!r})"
+            )
 
     @classmethod
     def from_env(cls, model: str) -> "Route":
@@ -35,6 +47,7 @@ class Route:
             os.getenv(prefix + "_PROTOCOL", MODELS[model]),
             os.environ[prefix + "_BASE_URL"],
             os.environ[prefix + "_API_KEY"],
+            os.getenv(prefix + "_EXPECTED_MODEL"),
         )
 
 
@@ -146,13 +159,22 @@ def parse(kind: str, data: dict) -> tuple[str, str]:
     ) or "", choice["finish_reason"]
 
 
+def request_identity(route: Route, url: str, payload: dict) -> dict[str, str]:
+    """Bind saved results to the effective endpoint without storing credentials."""
+    body = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+    return {
+        "model": route.model,
+        "protocol": route.protocol,
+        "endpoint_sha256": hashlib.sha256(url.encode()).hexdigest(),
+        "request_sha256": hashlib.sha256(body).hexdigest(),
+    }
+
+
 async def query(
     route: Route, parts: list[Part], max_tokens: int = 8192
 ) -> dict[str, Any]:
     url, headers, payload = request(route, parts, max_tokens)
-    digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
-    ).hexdigest()
+    identity = request_identity(route, url, payload)
     start = time.monotonic()
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(480, connect=20), trust_env=False
@@ -164,6 +186,8 @@ async def query(
     if response.status_code != 200:
         raise RuntimeError(f"Provider HTTP {response.status_code}")
     data = response.json()
+    resolved = data.get("modelVersion" if route.protocol == "gemini" else "model")
+    route.validate_model(resolved)
     text, finish = parse(route.protocol, data)
     if finish not in {
         "stop",
@@ -175,11 +199,9 @@ async def query(
         raise RuntimeError("Incomplete model response")
     return {
         "answer": text,
-        "model": route.model,
-        "resolved_model": data.get("model", data.get("modelVersion")),
-        "protocol": route.protocol,
+        **identity,
+        "resolved_model": resolved,
         "usage": data.get("usage", data.get("usageMetadata", {})),
-        "request_sha256": digest,
         "finish_reason": finish,
         "elapsed_sec": round(time.monotonic() - start, 3),
     }

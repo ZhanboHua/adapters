@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from harbor.models.task.task import Task
+from harbor.publisher.packager import Packager
 from tqdm import tqdm
 
 
@@ -59,7 +60,8 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
     ):
         task = Task(directory)
         gold = read(directory / "tests/answer.json")["answer"]
-        digest = None
+        content_hash, _ = Packager.compute_content_hash(directory)
+        digest = f"sha256:{content_hash}"
         for agent, job in runs.items():
             root = job[task.name]
             result = read(root / "result.json")
@@ -73,16 +75,14 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
                 and result["verifier_environment_mode"] == "separate"
                 and result.get("reward_valid", True) is True
                 and not isinstance(value, bool)
-                and result["task_checksum"] == task.checksum
+                and digest == lock
                 and value
                 == expected
                 == float((root / "verifier/reward.txt").read_text())
                 and (actual == gold + "\n" if expected else actual == "")
-                and (digest is None or digest == lock)
             )
             if not valid:
                 raise ValueError(f"Inconsistent evidence for {agent} / {task.name}")
-            digest = lock
             rows.append(
                 {
                     "task": task.name,
@@ -113,7 +113,13 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
         for agent in runs
     }
     (output / "controls.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(summary)
+    for agent, counts in summary.items():
+        passed = counts.get(1, 0)
+        total = sum(counts.values())
+        print(
+            f"{agent.upper():6}  {passed:3}/{total} passed ({passed / total:.1%})"
+            f"    reward=0: {counts.get(0, 0)}"
+        )
 
 
 if __name__ == "__main__":

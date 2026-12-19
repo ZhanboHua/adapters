@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from erqa.dataset import load_split, records, source_bytes
-from erqa.provider import MODELS, Route, query, request
+from erqa.provider import MODELS, Route, query, request, request_identity
 
 HARNESS = "2fb26aa3b0c343b729c1ef2a864e64c60d58a2a6eae57664437282330debc8de"
 
@@ -112,17 +112,12 @@ def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
 
     def answer(index, parts):
         path = directory / f"erqa-{index:04d}.json"
-        _, _, body = request(route, parts)
-        digest = hashlib.sha256(
-            json.dumps(body, sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
         if path.exists():
             receipt = json.loads(path.read_text())
-            if (
-                receipt["request_sha256"] != digest
-                or receipt["model"] != model
-                or receipt["protocol"] != route.protocol
-            ):
+            url, _, body = request(route, parts)
+            identity = request_identity(route, url, body)
+            route.validate_model(receipt.get("resolved_model"))
+            if any(receipt.get(k) != v for k, v in identity.items()):
                 raise ValueError(f"Configuration changed at {index}")
         else:
             if not execute:

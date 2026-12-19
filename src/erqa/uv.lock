@@ -154,6 +154,20 @@ wheels = [
 ]
 
 [[package]]
+name = "atif"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/d2/eb43747207f40fff5862d02aeb47d658b9fa66d9a1e28f505893aea1e8df/atif-2.0.0.tar.gz", hash = "sha256:20c75b375062c4870c962161438e981ef81c2188bff2208c3bdce73d8fe2ff90", size = 418008, upload-time = "2026-12-18T17:23:35.145Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/07/81cbfc5d0940cb7079c12c0e0995d70fe5876d17d89549a6315b3c379e1c/atif-2.0.0-py3-none-any.whl", hash = "sha256:23a8a81d64e5ccab7b96f95e351f4314931f677e034202f04c741ba3528309e2", size = 511047, upload-time = "2026-12-18T17:23:34.09Z" },
+]
+
+[package.optional-dependencies]
+pydantic = [
+    { name = "pydantic" },
+]
+
+[[package]]
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -853,9 +867,10 @@ wheels = [
 
 [[package]]
 name = "harbor"
-version = "0.29.0"
+version = "0.30.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "atif", extra = ["pydantic"] },
     { name = "certifi" },
     { name = "cryptography" },
     { name = "dirhash" },
@@ -883,9 +898,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/92/f24cc84325014aa16433c8262410473867d581966ec25380ce405ec0b22d/harbor-0.29.0.tar.gz", hash = "sha256:8e36d3c8841f27136606011373b110a5aff2b34cc7cc1d1348e033a2b8271fef", size = 2772171, upload-time = "2026-12-17T19:18:52.893Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/71/3174d659cf5344539332bda23b12edc4fbf8e96c1d5593ed24efd3b458ff/harbor-0.30.0.tar.gz", hash = "sha256:04944c217862ff08a8db54e37311479248f9cf1ed81d8e5d3df3a6a9acc5dd42", size = 2775468, upload-time = "2026-12-18T19:13:07.297Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/66/5c/0b74669d4af0a47ed59b876d48204b9b5655dcb1d0edf893a6866a2c7315/harbor-0.29.0-py3-none-any.whl", hash = "sha256:9f7851484c8391e461591947f2d265e5b0791ef77746cbc25f935dbacf40968d", size = 3036478, upload-time = "2026-12-17T19:18:50.957Z" },
+    { url = "https://files.pythonhosted.org/packages/29/cf/5b07879db4faa205c8ca5d7820df435f149be0b3c9d8ab7c1184f50399ab/harbor-0.30.0-py3-none-any.whl", hash = "sha256:2c51370f76dd17659e6a27e064362cc584e86b93111109845e6951486635e617", size = 3040472, upload-time = "2026-12-18T19:12:47.804Z" },
 ]
 
 [[package]]
@@ -917,7 +932,7 @@ dev = [
 requires-dist = [
     { name = "google-crc32c", specifier = ">=1.7" },
     { name = "google-genai", marker = "extra == 'parity'", specifier = ">=3.11.1" },
-    { name = "harbor", marker = "extra == 'parity'", specifier = "==0.29.0" },
+    { name = "harbor", marker = "extra == 'parity'", specifier = "==0.30.0" },
     { name = "httpx", marker = "extra == 'parity'", specifier = ">=0.28" },
     { name = "pillow", specifier = "==12.2.0" },
     { name = "tensorflow", specifier = "==2.22.0" },

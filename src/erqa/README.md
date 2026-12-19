@@ -80,12 +80,16 @@ No live benchmark scores are available yet. The proposed protocol uses the same 
 
 | Agent | Model | Metric | Runs | Dataset Size | Original (mean ± SEM) | Harbor (mean ± SEM) |
 |-------|-------|--------|------|--------------|-----------------------|---------------------|
-| erqa-direct@1.0.0 | gemini-4-carbon | Accuracy | 0 | 40 (10%) | Pending | Pending |
+| erqa-direct@1.0.0 | gemini-4-neon | Accuracy | 0 | 40 (10%) | Pending | Pending |
 | erqa-direct@1.0.0 | gpt-6.3-astra | Accuracy | 0 | 40 (10%) | Pending | Pending |
 | erqa-direct@1.0.0 | claude-fable-5-2 | Accuracy | 0 | 40 (10%) | Pending | Pending |
 | erqa-direct@1.0.0 | deepseek-v4.1-flash | Accuracy | 0 | 40 (10%) | Pending | Pending |
 
-For an approved live run, set `ERQA_<FAMILY>_BASE_URL` and `ERQA_<FAMILY>_API_KEY` in the host environment. Families are `GEMINI`, `GPT`, `CLAUDE` and `DEEPSEEK`. The respective default protocols are `gemini`, `responses`, `messages` and `chat`. A gateway can override the protocol via `ERQA_<FAMILY>_PROTOCOL`. Lock the same resolved snapshot, protocol and model parameters on both sides.
+For an approved live run, set `ERQA_<FAMILY>_BASE_URL` and `ERQA_<FAMILY>_API_KEY` in the host environment. Families are `GEMINI`, `GPT`, `CLAUDE` and `DEEPSEEK`. The respective default protocols are `gemini`, `responses`, `messages` and `chat`. A gateway can override the protocol via `ERQA_<FAMILY>_PROTOCOL`. Use the same endpoint, protocol, model snapshot and settings on both sides.
+
+By default the returned model ID must match the requested ID exactly. If a provider resolves an alias to a versioned ID, set `ERQA_<FAMILY>_EXPECTED_MODEL` to that exact ID on both sides before starting. The check uses `modelVersion` for Gemini and `model` for the other protocols. A missing or unexpected ID stops the request before scoring. A gateway that echoes an alias cannot establish which snapshot served it. Verify the snapshot with the provider before reporting parity.
+
+The reference runner checks the resolved model, requested model, protocol, endpoint hash and request body hash before reusing a saved answer. Use a fresh output directory if any setting changes or older records lack these fields.
 
 The next two commands incur API charges. They show a single paired smoke run for one model. The upstream runner selects intact TFRecord frames, intercepts the official client's prepared messages and passes those through the same transport as the Harbor agent. The official script scores the responses. For scored trials, use `--split parity` and `datasets/erqa-parity`, with distinct output directories and job names per repeat. Reusing an upstream directory replays its existing responses. Run without `--execute` for offline replay with the same configured route.
 
@@ -104,7 +108,7 @@ Record 74 has a 13.80 MB base64 PNG, above the 10 MB Claude API per-image limit.
 
 ## Installation / Prerequisites
 
-Use Python 3.13, uv and Docker with Compose v2. The locked parity extra installs Harbor 0.29.0 and the SDK dependencies for importing the upstream script. Run `uv run --frozen --extra parity pytest -q` for local tests. The generator alone works with `uv sync --frozen`.
+Use Python 3.13, uv and Docker with Compose v2. The locked parity extra installs Harbor 0.30.0 and the SDK dependencies for importing the upstream script. Run `uv run --frozen --extra parity pytest -q` for local tests. The generator alone works with `uv sync --frozen`.
 
 ## Troubleshooting
 
