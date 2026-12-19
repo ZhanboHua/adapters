@@ -1,1 +1,154 @@
-[]
+[
+  {
+    "adapter_name": "erqa",
+    "agent": "erqa-direct@1.0.0",
+    "model": "gemini-4-neon",
+    "date": "2026-12-20",
+    "adapted_benchmark_size": 400,
+    "parity_benchmark_size": 40,
+    "number_of_runs": 3,
+    "notes": "ERQA 5bba488252c5b345a43335bfb9239b6bf12bd91c. Harbor 0.30.0. Both runners used Gemini with default reasoning effort, a 131,072 token output limit and a 1,200 s read timeout. Harbor allowed the agent 1,320 s. Both sent the same ordered text and images for all 120 pairs, without tools or sampling overrides. The upstream harness built the reference inputs and scored the replies. Harbor ran its own verifier. The model name is the release identifier. The experiment owner supplied the version. The API echoed the model ID without a separate build ID. Reproduction commit 152482cb0293a62060af95966c319079df6b7f56. All reported rounds used the same provider resource. We repeated the entire first round on both sides after a resource change, retaining rounds two and three. The earlier first round and the separate mixed-limit experiment are excluded. The initial smoke test preceded the resource change. The shared Hugging Face dataset reached its file limit. The parity PR links to the verified results mirror at https://huggingface.co/datasets/ZhanboHua/erqa-parity-experiments/tree/138ad5da6c12559d0e1561607faf8d7398938cfa/adapters/erqa.",
+    "original_parity_repo": "https://github.com/ZhanboHua/ERQA",
+    "adapter_pr": [
+      "https://github.com/harbor-framework/adapters/pull/189"
+    ],
+    "dataset_pr": [
+      "https://github.com/harbor-framework/harbor-datasets/pull/385"
+    ],
+    "parity_pr": [
+      "https://huggingface.co/datasets/harborframework/parity-experiments/discussions/383"
+    ],
+    "metrics": [
+      {
+        "benchmark_name": "ERQA",
+        "metric": "Accuracy (%)",
+        "original": "97.50 ± 0.00",
+        "harbor": "97.50 ± 0.00",
+        "original_runs": [
+          97.5,
+          97.5,
+          97.5
+        ],
+        "harbor_runs": [
+          97.5,
+          97.5,
+          97.5
+        ]
+      }
+    ]
+  },
+  {
+    "adapter_name": "erqa",
+    "agent": "erqa-direct@1.0.0",
+    "model": "claude-opus-5-5",
+    "date": "2026-12-19",
+    "adapted_benchmark_size": 400,
+    "parity_benchmark_size": 40,
+    "number_of_runs": 3,
+    "notes": "ERQA 5bba488252c5b345a43335bfb9239b6bf12bd91c. Harbor 0.30.0. Both runners used Messages with high reasoning effort, a 128,000 token output limit and a 1,200 s read timeout. Harbor allowed the agent 1,320 s. Both sent the same ordered text and images for all 120 pairs, without tools or sampling overrides. The upstream harness built the reference inputs and scored the replies. Harbor ran its own verifier. The model name is the release identifier. The experiment owner supplied the version. The API echoed the model ID without a separate build ID. Reproduction commit 152482cb0293a62060af95966c319079df6b7f56. The API did not echo the requested effort. Input token counts differed in five pairs. The shared Hugging Face dataset reached its file limit. The parity PR links to the verified results mirror at https://huggingface.co/datasets/ZhanboHua/erqa-parity-experiments/tree/138ad5da6c12559d0e1561607faf8d7398938cfa/adapters/erqa.",
+    "original_parity_repo": "https://github.com/ZhanboHua/ERQA",
+    "adapter_pr": [
+      "https://github.com/harbor-framework/adapters/pull/189"
+    ],
+    "dataset_pr": [
+      "https://github.com/harbor-framework/harbor-datasets/pull/385"
+    ],
+    "parity_pr": [
+      "https://huggingface.co/datasets/harborframework/parity-experiments/discussions/383"
+    ],
+    "metrics": [
+      {
+        "benchmark_name": "ERQA",
+        "metric": "Accuracy (%)",
+        "original": "70.00 ± 2.50",
+        "harbor": "76.67 ± 3.33",
+        "original_runs": [
+          67.5,
+          67.5,
+          75.0
+        ],
+        "harbor_runs": [
+          70.0,
+          80.0,
+          80.0
+        ]
+      }
+    ]
+  },
+  {
+    "adapter_name": "erqa",
+    "agent": "erqa-direct@1.0.0",
+    "model": "deepseek-v4.1-flash",
+    "date": "2026-12-19",
+    "adapted_benchmark_size": 400,
+    "parity_benchmark_size": 40,
+    "number_of_runs": 3,
+    "notes": "ERQA 5bba488252c5b345a43335bfb9239b6bf12bd91c. Harbor 0.30.0. Both runners used Chat Completions with default reasoning effort, a 131,072 token output limit and a 480 s read timeout. Harbor allowed the agent 600 s. Both sent the same ordered text and images for all 120 pairs, without tools or sampling overrides. The upstream harness built the reference inputs and scored the replies. Harbor ran its own verifier. DeepSeek release 1017 was served under the API ID deepseek-v4.1-flash. The experiment owner supplied the version. The API echoed the model ID without a separate build ID. Reproduction commit 152482cb0293a62060af95966c319079df6b7f56. The provider rejected 18 attempts with HTTP 429. Only those requests were retried. The shared Hugging Face dataset reached its file limit. The parity PR links to the verified results mirror at https://huggingface.co/datasets/ZhanboHua/erqa-parity-experiments/tree/138ad5da6c12559d0e1561607faf8d7398938cfa/adapters/erqa.",
+    "original_parity_repo": "https://github.com/ZhanboHua/ERQA",
+    "adapter_pr": [
+      "https://github.com/harbor-framework/adapters/pull/189"
+    ],
+    "dataset_pr": [
+      "https://github.com/harbor-framework/harbor-datasets/pull/385"
+    ],
+    "parity_pr": [
+      "https://huggingface.co/datasets/harborframework/parity-experiments/discussions/383"
+    ],
+    "metrics": [
+      {
+        "benchmark_name": "ERQA",
+        "metric": "Accuracy (%)",
+        "original": "69.17 ± 1.67",
+        "harbor": "68.33 ± 0.83",
+        "original_runs": [
+          67.5,
+          72.5,
+          67.5
+        ],
+        "harbor_runs": [
+          70.0,
+          67.5,
+          67.5
+        ]
+      }
+    ]
+  },
+  {
+    "adapter_name": "erqa",
+    "agent": "erqa-direct@1.0.0",
+    "model": "gpt-6.3-astra",
+    "date": "2026-12-19",
+    "adapted_benchmark_size": 400,
+    "parity_benchmark_size": 40,
+    "number_of_runs": 3,
+    "notes": "ERQA 5bba488252c5b345a43335bfb9239b6bf12bd91c. Harbor 0.30.0. Both runners used Responses with high reasoning effort, a 131,072 token output limit and a 1,200 s read timeout. Harbor allowed the agent 1,320 s. Both sent the same ordered text and images for all 120 pairs, without tools or sampling overrides. The upstream harness built the reference inputs and scored the replies. Harbor ran its own verifier. The model name is the release identifier. The experiment owner supplied the version. The API echoed the model ID without a separate build ID. Reproduction commit 152482cb0293a62060af95966c319079df6b7f56. All replies reported high effort. The usage record attributed 4,433 input tokens per call to instructions. Neither runner sent instructions. The shared Hugging Face dataset reached its file limit. The parity PR links to the verified results mirror at https://huggingface.co/datasets/ZhanboHua/erqa-parity-experiments/tree/138ad5da6c12559d0e1561607faf8d7398938cfa/adapters/erqa.",
+    "original_parity_repo": "https://github.com/ZhanboHua/ERQA",
+    "adapter_pr": [
+      "https://github.com/harbor-framework/adapters/pull/189"
+    ],
+    "dataset_pr": [
+      "https://github.com/harbor-framework/harbor-datasets/pull/385"
+    ],
+    "parity_pr": [
+      "https://huggingface.co/datasets/harborframework/parity-experiments/discussions/383"
+    ],
+    "metrics": [
+      {
+        "benchmark_name": "ERQA",
+        "metric": "Accuracy (%)",
+        "original": "47.50 ± 1.44",
+        "harbor": "46.67 ± 2.20",
+        "original_runs": [
+          47.5,
+          50.0,
+          45.0
+        ],
+        "harbor_runs": [
+          50.0,
+          42.5,
+          47.5
+        ]
+      }
+    ]
+  }
+]

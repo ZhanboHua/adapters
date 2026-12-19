@@ -52,7 +52,9 @@ class ErqaDirect(BaseAgent):
         with TemporaryDirectory(dir=self.logs_dir) as tmp:
             inputs = Path(tmp) / "input"
             await environment.download_dir("/app/input", inputs)
-            result = await query(route, load_parts(inputs))
+            result = await query(
+                route, load_parts(inputs), error_log=self.logs_dir / "errors.jsonl"
+            )
             output = Path(tmp) / "answer.txt"
             output.write_text(result["answer"], encoding="utf-8")
             (self.logs_dir / "response.json").write_text(

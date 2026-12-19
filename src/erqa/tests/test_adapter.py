@@ -95,10 +95,9 @@ def test_generation(tmp_path, monkeypatch):
         main()
         task = tmp_path / "erqa-0017"
         assert not (tmp_path / "erqa-0018").exists()
-        assert (
-            tomllib.loads((task / "task.toml").read_text())["task"]["name"]
-            == "google-deepmind/erqa-0017"
-        )
+        config = tomllib.loads((task / "task.toml").read_text())
+        assert config["task"]["name"] == "google-deepmind/erqa-0017"
+        assert config["agent"]["timeout_sec"] == 1320
         public = task / "environment"
         assert (public / "answer.txt").read_bytes() == b""
         assert set(json.loads((public / "input/question.json").read_text())) == {

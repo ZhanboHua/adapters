@@ -124,7 +124,8 @@ def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
                 raise ValueError(
                     f"No saved response at {index}. Use --execute only for an approved live run."
                 )
-            receipt = asyncio.run(query(route, parts))
+            error_log = directory / "errors" / f"{path.stem}.jsonl"
+            receipt = asyncio.run(query(route, parts, error_log=error_log))
             with path.open("x") as f:
                 json.dump(receipt, f, indent=2)
         return receipt["answer"]

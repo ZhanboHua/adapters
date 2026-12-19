@@ -13,7 +13,7 @@ image_count = {image_count}
 source_index = {index}
 
 [agent]
-timeout_sec = 600.0
+timeout_sec = 1320.0
 
 [verifier]
 environment_mode = "separate"

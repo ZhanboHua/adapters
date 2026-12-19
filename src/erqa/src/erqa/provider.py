@@ -6,6 +6,7 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -27,6 +28,10 @@ class Route:
     base_url: str
     key: str = field(repr=False)
     expected_model: str | None = None
+
+    @property
+    def max_output_tokens(self) -> int:
+        return 128_000 if self.model == "claude-opus-5-5" else 131_072
 
     def __post_init__(self) -> None:
         if self.expected_model is not None and not self.expected_model.strip():
@@ -74,8 +79,10 @@ def encode(part: Part, protocol: str) -> dict:
 
 
 def request(
-    route: Route, parts: list[Part], max_tokens: int = 8192
+    route: Route, parts: list[Part], max_tokens: int | None = None
 ) -> tuple[str, dict, dict]:
+    if max_tokens is None:
+        max_tokens = route.max_output_tokens
     base = route.base_url.rstrip("/")
     endpoint = urlsplit(base)
     if (
@@ -102,11 +109,21 @@ def request(
     if not base.endswith("/v1"):
         base += "/v1"
     messages = [{"role": "user", "content": content}]
+    astra = route.model == "gpt-6.3-astra"
     if kind == "messages":
         return (
             base + "/messages",
             {"x-api-key": route.key, "anthropic-version": "2023-06-01"},
-            {"model": route.model, "messages": messages, "max_tokens": max_tokens},
+            {
+                "model": route.model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                **(
+                    {"output_config": {"effort": "high"}}
+                    if route.model == "claude-opus-5-5"
+                    else {}
+                ),
+            },
         )
     headers = {"Authorization": "Bearer " + route.key}
     if kind == "responses":
@@ -118,13 +135,19 @@ def request(
                 "input": messages,
                 "max_output_tokens": max_tokens,
                 "store": False,
+                **({"reasoning": {"effort": "high"}} if astra else {}),
             },
         )
     if kind == "chat":
         return (
             base + "/chat/completions",
             headers,
-            {"model": route.model, "messages": messages, "max_tokens": max_tokens},
+            {
+                "model": route.model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                **({"reasoning_effort": "high"} if astra else {}),
+            },
         )
     raise ValueError("Unrecognized protocol")
 
@@ -171,37 +194,82 @@ def request_identity(route: Route, url: str, payload: dict) -> dict[str, str]:
 
 
 async def query(
-    route: Route, parts: list[Part], max_tokens: int = 8192
+    route: Route,
+    parts: list[Part],
+    max_tokens: int | None = None,
+    *,
+    error_log: Path | None = None,
 ) -> dict[str, Any]:
+    if max_tokens is None:
+        max_tokens = route.max_output_tokens
     url, headers, payload = request(route, parts, max_tokens)
-    identity = request_identity(route, url, payload)
+    receipt: dict[str, Any] = {
+        **request_identity(route, url, payload),
+        "max_output_tokens": max_tokens,
+    }
+    effort = (
+        payload.get("reasoning", {}).get("effort")
+        or payload.get("reasoning_effort")
+        or payload.get("output_config", {}).get("effort")
+    )
+    if effort:
+        receipt["requested_reasoning_effort"] = effort
     start = time.monotonic()
+
+    def failure(reason: str) -> RuntimeError:
+        if error_log is not None:
+            receipt.update(error=reason, elapsed_sec=round(time.monotonic() - start, 3))
+            error_log.parent.mkdir(parents=True, exist_ok=True)
+            with error_log.open("a", encoding="utf-8") as log:
+                log.write(json.dumps(receipt) + "\n")
+        return RuntimeError(reason)
+
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(480, connect=20), trust_env=False
+        timeout=httpx.Timeout(480, connect=20, read=1_200), trust_env=False
     ) as client:
         try:
             response = await client.post(url, json=payload, headers=headers)
         except httpx.HTTPError as err:
-            raise RuntimeError(type(err).__name__) from None
+            raise failure(type(err).__name__) from None
+    receipt["http_status"] = response.status_code
     if response.status_code != 200:
-        raise RuntimeError(f"Provider HTTP {response.status_code}")
-    data = response.json()
+        raise failure(f"Provider HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError:
+        raise failure("Invalid provider JSON") from None
+    if not isinstance(data, dict):
+        raise failure("Invalid provider response")
+    usage = data.get("usage", data.get("usageMetadata"))
+    if not isinstance(usage, dict):
+        usage = {}
+    # Keep token counts without copying provider messages or partial answers.
+    receipt["usage"] = {k: v for k, v in usage.items() if isinstance(v, int)}
     resolved = data.get("modelVersion" if route.protocol == "gemini" else "model")
-    route.validate_model(resolved)
-    text, finish = parse(route.protocol, data)
-    if finish not in {
-        "stop",
-        "completed",
-        "end_turn",
-        "STOP",
-        "refusal",
-    } or not isinstance(text, str):
-        raise RuntimeError("Incomplete model response")
+    try:
+        route.validate_model(resolved)
+    except RuntimeError as exc:
+        raise failure(str(exc)) from None
+    receipt["resolved_model"] = resolved
+    reasoning = data.get(
+        "output_config" if route.protocol == "messages" else "reasoning"
+    )
+    if effort and isinstance(reasoning, dict):
+        reported = reasoning.get("effort")
+        if isinstance(reported, str):
+            receipt["reported_reasoning_effort"] = reported
+    try:
+        text, finish = parse(route.protocol, data)
+    except (AttributeError, IndexError, KeyError, TypeError):
+        raise failure("Malformed model response") from None
+    receipt["finish_reason"] = finish if isinstance(finish, str) else None
+    if finish not in ("stop", "completed", "end_turn", "STOP", "refusal") or (
+        not isinstance(text, str) or not text.strip()
+    ):
+        raise failure("Incomplete model response")
     return {
+        **receipt,
         "answer": text,
-        **identity,
-        "resolved_model": resolved,
-        "usage": data.get("usage", data.get("usageMetadata", {})),
-        "finish_reason": finish,
+        "usage": usage,
         "elapsed_sec": round(time.monotonic() - start, 3),
     }
