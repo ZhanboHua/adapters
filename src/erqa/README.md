@@ -82,7 +82,7 @@ No live benchmark scores are available yet. The proposed protocol uses the same 
 |-------|-------|--------|------|--------------|-----------------------|---------------------|
 | erqa-direct@1.0.0 | gemini-4-neon | Accuracy | 0 | 40 (10%) | Pending | Pending |
 | erqa-direct@1.0.0 | gpt-6.3-astra | Accuracy | 0 | 40 (10%) | Pending | Pending |
-| erqa-direct@1.0.0 | claude-fable-5-2 | Accuracy | 0 | 40 (10%) | Pending | Pending |
+| erqa-direct@1.0.0 | claude-opus-5-5 | Accuracy | 0 | 40 (10%) | Pending | Pending |
 | erqa-direct@1.0.0 | deepseek-v4.1-flash | Accuracy | 0 | 40 (10%) | Pending | Pending |
 
 For an approved live run, set `ERQA_<FAMILY>_BASE_URL` and `ERQA_<FAMILY>_API_KEY` in the host environment. Families are `GEMINI`, `GPT`, `CLAUDE` and `DEEPSEEK`. The respective default protocols are `gemini`, `responses`, `messages` and `chat`. A gateway can override the protocol via `ERQA_<FAMILY>_PROTOCOL`. Use the same endpoint, protocol, model snapshot and settings on both sides.

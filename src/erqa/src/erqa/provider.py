@@ -14,7 +14,7 @@ import httpx
 MODELS = {
     "gemini-4-neon": "gemini",
     "gpt-6.3-astra": "responses",
-    "claude-fable-5-2": "messages",
+    "claude-opus-5-5": "messages",
     "deepseek-v4.1-flash": "chat",
 }
 Part = str | bytes
