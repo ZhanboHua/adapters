@@ -923,6 +923,8 @@ parity = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "harbor" },
+    { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "ty" },
@@ -942,6 +944,8 @@ provides-extras = ["parity"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "harbor", specifier = "==0.30.0" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff" },
     { name = "ty" },

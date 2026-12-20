@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from erqa.dataset import load_split, records, source_bytes
-from erqa.provider import MODELS, Route, query, request, request_identity
+from erqa.provider import Route, query, request, request_identity
 
 HARNESS = "2fb26aa3b0c343b729c1ef2a864e64c60d58a2a6eae57664437282330debc8de"
 
@@ -106,14 +106,14 @@ def official(root: Path, split: str, respond):
 
 def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
     """Resume an explicitly selected run only if existing requests still match."""
-    directory = output / split / model
-    directory.mkdir(parents=True, exist_ok=True)
     route = Route.from_env(model)
+    directory = output / split / route.model
+    directory.mkdir(parents=True, exist_ok=True)
 
     def answer(index, parts):
         path = directory / f"erqa-{index:04d}.json"
         if path.exists():
-            receipt = json.loads(path.read_text())
+            receipt = json.loads(path.read_text(encoding="utf-8"))
             url, _, body = request(route, parts)
             identity = request_identity(route, url, body)
             route.validate_model(receipt.get("resolved_model"))
@@ -126,13 +126,15 @@ def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
                 )
             error_log = directory / "errors" / f"{path.stem}.jsonl"
             receipt = asyncio.run(query(route, parts, error_log=error_log))
-            with path.open("x") as f:
+            with path.open("x", encoding="utf-8") as f:
                 json.dump(receipt, f, indent=2)
         return receipt["answer"]
 
     total, correct = official(upstream, split, answer)
     summary = {"total": total, "correct": correct, "accuracy": correct / total}
-    (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (directory / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
     print(summary)
 
 
@@ -141,7 +143,7 @@ if __name__ == "__main__":
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--split", required=True, choices=["smoke", "parity"])
-    parser.add_argument("--model", required=True, choices=MODELS)
+    parser.add_argument("--model", required=True, help="Model ID or provider/model")
     parser.add_argument(
         "--execute", action="store_true", help="Send missing requests to the provider"
     )

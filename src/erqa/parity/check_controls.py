@@ -13,7 +13,7 @@ from tqdm import tqdm
 
 
 def read(path: Path) -> dict:
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def trials(job: Path, agent: str) -> dict[str, Path]:
@@ -66,7 +66,7 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
             root = job[task.name]
             result = read(root / "result.json")
             lock = read(root / "lock.json")["task"]["digest"]
-            actual = (root / "artifacts/app/answer.txt").read_text()
+            actual = (root / "artifacts/app/answer.txt").read_text(encoding="utf-8")
             expected = 1 if agent == "oracle" else 0
             value = result["verifier_result"]["rewards"]["reward"]
             valid = (
@@ -78,7 +78,7 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
                 and digest == lock
                 and value
                 == expected
-                == float((root / "verifier/reward.txt").read_text())
+                == float((root / "verifier/reward.txt").read_text(encoding="utf-8"))
                 and (actual == gold + "\n" if expected else actual == "")
             )
             if not valid:
@@ -104,7 +104,7 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
     ):
         raise ValueError("Expected 400 distinct task revisions and 800 distinct trials")
     output.mkdir(parents=True, exist_ok=True)
-    with (output / "control-trials.csv").open("w", newline="") as f:
+    with (output / "control-trials.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
@@ -112,7 +112,9 @@ def audit(tasks: Path, oracle: Path, nop: Path, output: Path):
         agent: dict(Counter(r["reward"] for r in rows if r["agent"] == agent))
         for agent in runs
     }
-    (output / "controls.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (output / "controls.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
     for agent, counts in summary.items():
         passed = counts.get(1, 0)
         total = sum(counts.values())

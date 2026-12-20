@@ -3,13 +3,14 @@
 import io
 import json
 import shutil
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PIL import Image
 from tqdm import tqdm
 
-from .dataset import REV, Example, load_split, source_bytes
+from .dataset import Example, load_split, source_bytes
 
 ROOT = Path(__file__).parent
 TEMPLATE = ROOT / "task-template"
@@ -53,7 +54,7 @@ def render(task: Path, item: Example) -> None:
         "content": ordered,
     }
     (inputs / "question.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     prompt = "".join(
         p["text"] if "text" in p else f"\n![Image](/app/input/{p['image']})\n"
@@ -64,13 +65,21 @@ def render(task: Path, item: Example) -> None:
         "index": item.index,
         "question_type": item.category,
         "image_count": len(item.images),
-        "prompt": prompt,
         "answer": item.answer,
     }
-    for filename in ("task.toml", "instruction.md", "solution/solve.sh"):
+    instruction = task / "instruction.md"
+    instruction.write_text(
+        instruction.read_text(encoding="utf-8").replace("{prompt}", prompt),
+        encoding="utf-8",
+    )
+    for filename in ("task.toml", "solution/solve.sh"):
         path = task / filename
-        path.write_text(path.read_text().format(**values))
-    (task / "tests/answer.json").write_text(json.dumps({"answer": item.answer}) + "\n")
+        path.write_text(
+            path.read_text(encoding="utf-8").format(**values), encoding="utf-8"
+        )
+    (task / "tests/answer.json").write_text(
+        json.dumps({"answer": item.answer}) + "\n", encoding="utf-8"
+    )
 
 
 class ErqaAdapter:
@@ -94,26 +103,34 @@ class ErqaAdapter:
         if self.limit is not None and self.limit < 1:
             raise ValueError("Limit must be positive")
         items = load_split(source_bytes(self.source), self.split)
+        split_names = {item.name for item in items}
         if self.task_ids:
             names = {name.removeprefix("google-deepmind/") for name in self.task_ids}
-            missing = names.difference(item.name for item in items)
+            missing = names - split_names
             if missing:
                 raise ValueError(f"Unknown tasks in {self.split}: {sorted(missing)}")
             items = [item for item in items if item.name in names]
         items = items[: self.limit]
         root = self.output_dir
         root.mkdir(parents=True, exist_ok=True)
-        extra = {p.name for p in root.glob("erqa-*") if p.is_dir()} - {
-            x.name for x in items
-        }
-        if extra and not self.task_ids:
-            raise FileExistsError(
-                "Output contains other ERQA IDs. Use a fresh split directory."
-            )
-        for filename in ("dataset.toml", "LICENSE-ERQA.txt"):
-            path = root / filename
-            if path.is_symlink() or (path.exists() and not self.overwrite):
-                raise FileExistsError(f"Refusing to overwrite {path}")
+        # Apply filters only to the tasks we write, not to split membership.
+        existing = {p.name for p in root.glob("erqa-*") if p.is_dir()}
+        if existing - split_names:
+            raise FileExistsError("Output contains tasks outside the selected split")
+        manifest = root / "dataset.toml"
+        if manifest.is_symlink():
+            raise FileExistsError(f"Refusing a symlink at {manifest}")
+        if manifest.exists():
+            metadata = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            if metadata.get("dataset", {}).get("name") != "google-deepmind/erqa":
+                raise FileExistsError("Output belongs to another dataset")
+        license_file = root / "LICENSE-ERQA.txt"
+        source_license = ROOT / license_file.name
+        if license_file.is_symlink() or (
+            license_file.exists()
+            and license_file.read_bytes() != source_license.read_bytes()
+        ):
+            raise FileExistsError(f"Refusing to replace {license_file}")
         for item in items:
             dst = root / item.name
             if dst.is_symlink() or (
@@ -140,13 +157,5 @@ class ErqaAdapter:
                     if previous.exists():
                         previous.rename(dst)
                     raise
-        (root / "dataset.toml").write_text(
-            '[dataset]\nname = "google-deepmind/erqa"\n'
-            'description = "Embodied Reasoning QA by Google DeepMind, adapted for Harbor by Zhanbo Hua."\n'
-            'authors = [{name = "Gemini Robotics Team, Google DeepMind"}]\n'
-            "[metadata]\n"
-            f'source = "https://github.com/embodiedreasoning/ERQA/tree/{REV}"\n'
-            'license = "CC-BY-4.0"\n'
-            'changes = "Converted TFRecord to Harbor tasks and decoded images to PNG."\n'
-        )
-        shutil.copyfile(ROOT / "LICENSE-ERQA.txt", root / "LICENSE-ERQA.txt")
+        if not license_file.exists():
+            shutil.copyfile(source_license, license_file)

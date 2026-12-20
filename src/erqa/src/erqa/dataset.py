@@ -100,7 +100,9 @@ class Example:
 def load_split(data: bytes, split: str) -> list[Example]:
     manifest = {}
     if split != "full":
-        with (MANIFESTS / f"{split}-{SPLITS[split]}.csv").open(newline="") as stream:
+        with (MANIFESTS / f"{split}-{SPLITS[split]}.csv").open(
+            newline="", encoding="utf-8"
+        ) as stream:
             manifest = {int(r["tfrecord_index"]): r for r in csv.DictReader(stream)}
     result = []
     for index, (_, payload) in enumerate(records(data)):

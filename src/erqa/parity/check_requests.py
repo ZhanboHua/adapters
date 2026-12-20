@@ -22,7 +22,9 @@ def check(upstream: Path, datasets: Path, split: str, n: int) -> Counter:
             if request(route, parts) != request(route, direct):
                 raise ValueError(f"{kind} input mismatch for {task.name}")
             counts[f"{split}-{kind}"] += 1
-        return json.loads((task / "tests/answer.json").read_text())["answer"]
+        return json.loads((task / "tests/answer.json").read_text(encoding="utf-8"))[
+            "answer"
+        ]
 
     if official(upstream, split, compare) != (n, n):
         raise ValueError(f"Reference scorer disagrees with the {split} gold answers")

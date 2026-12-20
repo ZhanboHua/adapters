@@ -27,7 +27,7 @@ def audit(upstream, tasks):
         name = f"erqa-{i:04d}"
         task = tasks / name
         config = TaskConfig.model_validate(
-            tomllib.loads((task / "task.toml").read_text())
+            tomllib.loads((task / "task.toml").read_text(encoding="utf-8"))
         )
         if config.task is None or config.task.name != f"google-deepmind/{name}":
             raise ValueError(f"Task name mismatch at {i}")
@@ -35,7 +35,9 @@ def audit(upstream, tasks):
         blocks = load_parts(public)
         if blocks != expected:
             raise ValueError(f"Different input at {i}")
-        gold = json.loads((task / "tests/answer.json").read_text())["answer"]
+        gold = json.loads((task / "tests/answer.json").read_text(encoding="utf-8"))[
+            "answer"
+        ]
         if (task / "tests/verify.py").read_bytes() != verifier.read_bytes():
             raise ValueError(f"Verifier drift at {i}")
         wrong = "ABCD"[("ABCD".index(gold) + 1) % 4]
@@ -55,7 +57,11 @@ def audit(upstream, tasks):
         counts["images"] += images
         counts["multi_image"] += int(images > 1)
         counts["nonzero_positions"] += int(
-            any(json.loads((public / "question.json").read_text())["visual_indices"])
+            any(
+                json.loads((public / "question.json").read_text(encoding="utf-8"))[
+                    "visual_indices"
+                ]
+            )
         )
         answers.append(gold)
         progress.update()

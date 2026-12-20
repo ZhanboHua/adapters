@@ -13,7 +13,7 @@ from .provider import Part, Route, query
 
 
 def load_parts(inputs: Path) -> list[Part]:
-    manifest = json.loads((inputs / "question.json").read_text())
+    manifest = json.loads((inputs / "question.json").read_text(encoding="utf-8"))
     parts: list[Part] = []
     for block in manifest["content"]:
         if set(block) == {"text"}:
@@ -30,6 +30,40 @@ def load_parts(inputs: Path) -> list[Part]:
     if "".join(p for p in parts if isinstance(p, str)) != manifest["question"]:
         raise ValueError("Question segments disagree with the original prompt")
     return parts
+
+
+def record_usage(context: AgentContext, usage: dict) -> None:
+    """Count cache reads within input and reasoning within output, once."""
+    if "promptTokenCount" in usage or "candidatesTokenCount" in usage:
+        context.n_input_tokens = usage.get("promptTokenCount")
+        context.n_cache_tokens = usage.get("cachedContentTokenCount")
+        if "candidatesTokenCount" in usage or "thoughtsTokenCount" in usage:
+            context.n_output_tokens = (usage.get("candidatesTokenCount") or 0) + (
+                usage.get("thoughtsTokenCount") or 0
+            )
+        return
+    # Chat endpoints can also expose Messages-style counters. Their prompt
+    # total already includes cache hits.
+    if "prompt_tokens" not in usage and (
+        "cache_read_input_tokens" in usage or "cache_creation_input_tokens" in usage
+    ):
+        context.n_cache_tokens = usage.get("cache_read_input_tokens") or 0
+        context.n_input_tokens = (
+            (usage.get("input_tokens") or 0)
+            + context.n_cache_tokens
+            + (usage.get("cache_creation_input_tokens") or 0)
+        )
+    else:
+        context.n_input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
+        details = usage.get("input_tokens_details") or usage.get(
+            "prompt_tokens_details"
+        )
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
+        context.n_cache_tokens = usage.get(
+            "prompt_cache_hit_tokens",
+            cached if cached is not None else usage.get("cache_read_input_tokens"),
+        )
+    context.n_output_tokens = usage.get("output_tokens", usage.get("completion_tokens"))
 
 
 class ErqaDirect(BaseAgent):
@@ -58,15 +92,8 @@ class ErqaDirect(BaseAgent):
             output = Path(tmp) / "answer.txt"
             output.write_text(result["answer"], encoding="utf-8")
             (self.logs_dir / "response.json").write_text(
-                json.dumps(result, ensure_ascii=False, indent=2)
+                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             await environment.upload_file(output, "/app/answer.txt")
-        usage = result["usage"]
-        context.n_input_tokens = usage.get(
-            "input_tokens", usage.get("prompt_tokens", usage.get("promptTokenCount"))
-        )
-        context.n_output_tokens = usage.get(
-            "output_tokens",
-            usage.get("completion_tokens", usage.get("candidatesTokenCount")),
-        )
+        record_usage(context, result["usage"])
         context.metadata = {k: v for k, v in result.items() if k != "answer"}

@@ -5,6 +5,7 @@ import runpy
 import struct
 import subprocess
 import tomllib
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -98,7 +99,13 @@ def test_generation(tmp_path, monkeypatch):
         config = tomllib.loads((task / "task.toml").read_text())
         assert config["task"]["name"] == "google-deepmind/erqa-0017"
         assert config["agent"]["timeout_sec"] == 1320
+        assert config["verifier"]["network_mode"] == "no-network"
+        assert config["verifier"]["environment_mode"] == "separate"
+        assert config["environment"]["memory_mb"] == 2048
+        assert config["environment"]["storage_mb"] == 10240
+        assert not (tmp_path / "dataset.toml").exists()
         public = task / "environment"
+        assert not (public / "docker-compose.yaml").exists()
         assert (public / "answer.txt").read_bytes() == b""
         assert set(json.loads((public / "input/question.json").read_text())) == {
             "question",
@@ -153,3 +160,48 @@ def test_reward_file(tmp_path, output, status, expected):
     result = subprocess.run(["sh", "-c", script], cwd=tmp_path, check=False)
     assert result.returncode == status
     assert (reward.read_text() if reward.exists() else None) == expected
+
+
+def test_incremental_generation(tmp_path, monkeypatch):
+    other = Example(18, "Use {A} or {B}.", "Other", (), (b"x",), "D")
+    monkeypatch.setattr("erqa.adapter.source_bytes", lambda _: b"")
+    monkeypatch.setattr("erqa.adapter.load_split", lambda *_: [ITEM, other])
+    monkeypatch.setattr("erqa.adapter.png", lambda image: image)
+    ErqaAdapter(tmp_path, task_ids=[ITEM.name]).run()
+    manifest = tmp_path / "dataset.toml"
+    custom = '[dataset]\nname = "google-deepmind/erqa"\ndescription = "custom"\n'
+    manifest.write_text(custom, encoding="utf-8")
+    ErqaAdapter(tmp_path, task_ids=[other.name]).run()
+    question = tmp_path / other.name / "instruction.md"
+    assert other.question in question.read_text(encoding="utf-8")
+    question.write_text("Keep me", encoding="utf-8")
+    ErqaAdapter(tmp_path, limit=1, overwrite=True).run()
+    assert question.read_text(encoding="utf-8") == "Keep me"
+    ErqaAdapter(tmp_path, limit=2, overwrite=True).run()
+    assert other.question in question.read_text(encoding="utf-8")
+    assert manifest.read_text(encoding="utf-8") == custom
+    (tmp_path / "erqa-0321").mkdir()
+    with pytest.raises(FileExistsError, match="outside"):
+        ErqaAdapter(tmp_path, task_ids=[ITEM.name], overwrite=True).run()
+
+
+def test_harbor_indexes_generated_tasks(tmp_path, monkeypatch):
+    from harbor.cli.init import _init_dataset
+
+    check_manifest = runpy.run_path(
+        str(Path(__file__).resolve().parents[1] / "parity/check_splits.py")
+    )["check_manifest"]
+    monkeypatch.setattr("erqa.adapter.source_bytes", lambda _: b"")
+    monkeypatch.setattr("erqa.adapter.load_split", lambda *_: [ITEM])
+    monkeypatch.setattr("erqa.adapter.png", lambda image: image)
+    ErqaAdapter(tmp_path).run()
+    _init_dataset("google-deepmind/erqa", tmp_path)
+    check_manifest(tmp_path, [ITEM.name])
+    (tmp_path / ITEM.name / "instruction.md").write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="stale"):
+        check_manifest(tmp_path, [ITEM.name])
+    (tmp_path / "dataset.toml").write_text(
+        '[dataset]\nname = "google-deepmind/erqa"\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Missing"):
+        check_manifest(tmp_path, [ITEM.name])

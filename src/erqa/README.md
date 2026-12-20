@@ -14,7 +14,7 @@ The generator verifies the [source revision](https://github.com/embodiedreasonin
 
 `erqa-direct@1.0.0` uses the host-side Harbor agent interface. It reads only the ordered text and image blocks from the task container. The agent makes one request without tools, extra prompts or answer extraction. It saves the visible reply verbatim to `/app/answer.txt` and records a request hash, model identifier, latency and usage in the agent log. Other agents can read the Markdown instruction with inline file references. Those file instructions are excluded from direct model requests.
 
-The agent image contains the question, images and an empty answer file. The separate verifier receives the answer artifact. It compares the reply to the gold letter after removing ASCII periods from the reply, trimming surrounding whitespace and lowercasing both sides. For a gold answer of B, `b.` scores 1 and `Answer: B` scores 0. Missing and empty submissions score 0. No model grades the responses.
+The agent image contains the question, images and an empty answer file. The separate verifier receives the answer artifact and runs without network access. The agent inherits Harbor's network policy so a vision CLI can install its dependencies and call its model. It compares the reply to the gold letter after removing ASCII periods from the reply, trimming surrounding whitespace and lowercasing both sides. For a gold answer of B, `b.` scores 1 and `Answer: B` scores 0. Missing and empty submissions score 0. No model grades the responses.
 
 ## Generated Task Structure
 
@@ -24,7 +24,6 @@ erqa-0000/
 ├── instruction.md
 ├── environment/
 │   ├── Dockerfile
-│   ├── docker-compose.yaml
 │   ├── answer.txt
 │   └── input/
 │       ├── question.json
@@ -36,7 +35,7 @@ erqa-0000/
     └── verify.py
 ```
 
-The root contains `dataset.toml` and the upstream license. In each task, `question.json` records the original text, character offsets and ordered input blocks. Missing offsets put the images first. Images sharing an offset keep their original order.
+The generator writes the upstream license next to the task directories. Harbor builds the dataset manifest after generation. In each task, `question.json` records the original text, character offsets and ordered input blocks. Missing offsets put the images first. Images sharing an offset keep their original order.
 
 ## Run Evaluation / Harness
 
@@ -51,7 +50,18 @@ uv run --frozen --extra parity python parity/check_controls.py \
   --tasks datasets/erqa --oracle jobs/erqa-oracle --nop jobs/erqa-nop --output evidence
 ```
 
-The Oracle writes the reference choice. The NOP leaves a blank file. The audit checks each pair's task identity, original response, verifier mode, reward file and Harbor result. It rejects incomplete or duplicate jobs.
+The Oracle writes the reference choice. The NOP leaves a blank file. The [control records](https://github.com/ZhanboHua/ERQA/blob/05f7f210e92de8abbef21ce02e39876956b735b5/harbor_parity/validation/controls.csv) cover the revised tasks. The audit checks each pair's task identity, original response, verifier mode, reward file and Harbor result. It rejects incomplete or duplicate jobs.
+
+### Vision CLI check
+
+Codex CLI 0.179.0 ran two questions sequentially with `gpt-6.3-astra` at high reasoning effort on Harbor 0.30.0 and Docker. The traces show that Codex opened every referenced image and wrote a single letter to `/app/answer.txt`. Both trials reached the separate verifier without errors.
+
+| Task | Images opened | Answer | Gold | Reward |
+|---|---:|:---:|:---:|---:|
+| `erqa-0000` | 1/1 | C | A | 0 |
+| `erqa-0167` | 16/16 | C | B | 0 |
+
+Both questions are outside the 40-question parity sample. This check exercises the Markdown instructions and file handoff. Two earlier attempts received HTTP 503 before the model answered.
 
 ## Usage: Create Task Directories
 
@@ -62,15 +72,30 @@ uv run --frozen --extra parity erqa --split parity --output-dir datasets/erqa-pa
 uv run --frozen --extra parity erqa --split smoke --output-dir datasets/erqa-smoke
 ```
 
-Pass `--source /path/to/erqa.tfrecord` to use the pinned file offline. Use the original 400-record file for every split. The adapter selects the records itself. Use `--task-ids erqa-0000 erqa-0167` or `--limit 2` for debugging. Use separate output directories for different splits. `--overwrite` replaces selected generated tasks.
+Pass `--source /path/to/erqa.tfrecord` to use the pinned file offline. Use the original 400-record file for every split. The adapter selects the records itself. Use `--task-ids erqa-0000 erqa-0167` or `--limit 2` for debugging. Use a separate directory for each split. You can add tasks incrementally. `--overwrite` replaces only the selected tasks and preserves an existing manifest.
+
+### Prepare the dataset for publication
+
+Finish generating both splits in fresh directories before indexing them. Local path runs work without a manifest.
+
+```bash
+uv run --frozen --extra parity harbor init -d google-deepmind/erqa -o datasets/erqa
+uv run --frozen --extra parity harbor init -d google-deepmind/erqa -o datasets/erqa-parity
+uv run --frozen --extra parity python parity/check_splits.py \
+  --source upstream/data/erqa.tfrecord --datasets datasets --require-manifests
+```
+
+Use the pinned TFRecord from the checkout below. The check also needs the smoke directory. It verifies all 400 full and 40 parity task names and digests. Before publishing, include the license and README in each manifest's `[[files]]` list. If task membership changes, rebuild the index in a fresh directory and carry over the metadata. Harbor 0.30.0 sync updates entries already in the manifest and skips unlisted tasks.
 
 ## Comparison with Original Benchmark (Parity)
 
-[Reproduction guide](https://github.com/ZhanboHua/ERQA/blob/152482cb0293a62060af95966c319079df6b7f56/harbor_parity/README.md) · [Adapter PR #189](https://github.com/harbor-framework/adapters/pull/189) · [Original evaluator](https://github.com/embodiedreasoning/ERQA/tree/5bba488252c5b345a43335bfb9239b6bf12bd91c)
+[Reproduction guide](https://github.com/ZhanboHua/ERQA/blob/05f7f210e92de8abbef21ce02e39876956b735b5/harbor_parity/README.md) · [Adapter PR #189](https://github.com/harbor-framework/adapters/pull/189) · [Original evaluator](https://github.com/embodiedreasoning/ERQA/tree/5bba488252c5b345a43335bfb9239b6bf12bd91c)
 
 [Dataset PR #385](https://github.com/harbor-framework/harbor-datasets/pull/385) · [Parity PR #383](https://huggingface.co/datasets/harborframework/parity-experiments/discussions/383) · [Pinned results](https://huggingface.co/datasets/ZhanboHua/erqa-parity-experiments/tree/138ad5da6c12559d0e1561607faf8d7398938cfa/adapters/erqa)
 
 Both evaluators ran `erqa-direct@1.0.0` three times per model on the [same 40 questions](src/erqa/manifests/parity-40.csv). The upstream evaluator built the reference prompts and graded its replies. Harbor 0.30.0 read the generated tasks and graded the replies in a separate verifier. All 480 pairs had identical request bodies.
+
+The linked runs predate the changes to container resources, networking and verifier file encoding. These changes affect task digests. An [offline check](https://github.com/ZhanboHua/ERQA/blob/05f7f210e92de8abbef21ce02e39876956b735b5/harbor_parity/validation/parity-bridge.csv) matched the request hash and score for each of the 960 saved replies against the updated tasks. The archive retains the original task digests.
 
 | Agent | Model | Metric | Runs | Dataset Size | Original (mean ± SEM) | Harbor (mean ± SEM) |
 |---|---|---|---:|---:|---:|---:|
@@ -101,7 +126,7 @@ The last two columns count question and round pairs where only one evaluator's r
 
 **Reproduce the comparison**
 
-The [reproduction guide](https://github.com/ZhanboHua/ERQA/blob/152482cb0293a62060af95966c319079df6b7f56/harbor_parity/README.md) pins the adapter revision and the patch for each model. Apply the matching patch to reproduce each run.
+The [reproduction guide](https://github.com/ZhanboHua/ERQA/blob/05f7f210e92de8abbef21ce02e39876956b735b5/harbor_parity/README.md) pins the adapter revision used for replay. Neon and Opus use that revision directly. Apply the matching patch for DeepSeek or Astra.
 
 The next three checks make no model calls. The first compares every image byte and text segment with the unmodified upstream script using an in-memory client. It supplies normalized gold responses to the original scorer and tests the Harbor verifier with seven response forms per question. The second recomputes both splits and checks the generated subset files against the full dataset. The third compares 192 serialized request structures across both experimental splits and all four transports.
 
@@ -115,9 +140,22 @@ uv run --frozen --extra parity python parity/check_requests.py --upstream upstre
 
 The first 40 records are all single-image. The fixed parity split contains 29 single-image and 11 multi-image questions covering all eight primary question types. Each nonempty type within an image group gets one place. Assign each remaining place to the type furthest below its proportional allocation, breaking ties alphabetically. Within each stratum, rank the hexadecimal SHA-256 of the UTF-8 string `42:<zero-based index>` in ascending order. Restore dataset order after selection. The disjoint eight-question sanity check includes the 16-image question and repeated insertion positions.
 
-For live evaluation, set `ERQA_<FAMILY>_BASE_URL` and `ERQA_<FAMILY>_API_KEY` in the host environment. Families are `GEMINI`, `GPT`, `CLAUDE` and `DEEPSEEK`. The respective default protocols are `gemini`, `responses`, `messages` and `chat`. To change the protocol, set `ERQA_<FAMILY>_PROTOCOL`. Use the same endpoint, protocol, model snapshot and settings on both sides.
+### Official and custom endpoints
+
+Both runners use the same configuration. Set `ERQA_<FAMILY>_BASE_URL` and `ERQA_<FAMILY>_API_KEY` together in the host environment. Use the provider's HTTPS base or a compatible service's HTTPS base, including any path prefix. Omit the operation name. The client adds the API version when needed. Missing settings stop the run before it makes a request.
+
+| Family | Default protocol | Built-in model |
+|---|---|---|
+| `GEMINI` | `gemini` | `gemini-4-neon` |
+| `GPT` | `responses` | `gpt-6.3-astra` |
+| `CLAUDE` | `messages` | `claude-opus-5-5` |
+| `DEEPSEEK` | `chat` | `deepseek-v4.1-flash` |
+
+For another model or a protocol override, set `ERQA_<FAMILY>_PROTOCOL` to a protocol from the table. Harbor's optional `provider/` prefix is stripped before lookup. For example, `openai/gpt-5` uses `ERQA_GPT_*` and sends `gpt-5` to the API. Keep the endpoint, protocol, model snapshot and settings identical on both sides. Confirm that your endpoint supports the selected model and image inputs.
 
 By default the returned model ID must match the requested ID exactly. If a provider resolves an alias to a versioned ID, set `ERQA_<FAMILY>_EXPECTED_MODEL` to that exact ID on both sides before starting. The check uses `modelVersion` for Gemini and `model` for the other protocols. A missing or unexpected ID stops the request before scoring. An echoed alias alone does not identify a model build. Verify the snapshot with the provider before reporting parity.
+
+The verifier scores the visible text even when the model reaches its output limit. An empty Messages refusal scores zero. A transport error, malformed response or unexplained empty completion fails the trial. Harbor counts reasoning in output and cache reads in total input. The cache counter reports the read portion separately.
 
 The reference runner checks the resolved model, requested model, protocol, endpoint hash and request body hash before reusing a saved answer. Use a fresh output directory for every new run.
 
@@ -155,11 +193,19 @@ Astra reported high effort on all 240 calls. Each side reported zero reasoning t
 
 Opus did not echo the requested effort. Input token counts differed in five Opus pairs with identical request bodies. Only one of those pairs differed in score.
 
-Record 74 has a 13.80 MB base64 PNG, above the 10 MB Claude API per-image limit. It remains in the full dataset and is outside both experimental splits. The largest image in the parity subset is 8.82 MB. Check the API image limits before a full model run. The tasks require no GPU or container network access. Model requests originate on the host.
+Three base64 PNGs exceed 5 MB. [Anthropic lists](https://platform.claude.com/docs/en/build-with-claude/vision) a 10 MB per-image limit for the Claude API and 5 MB for Amazon Bedrock. Check the limit on your endpoint before running. The adapter preserves the original dimensions.
+
+| Task | Base64 PNG | Over 5 MB | Over 10 MB |
+|---|---:|:---:|:---:|
+| `erqa-0074` | 13.80 MB | Yes | Yes |
+| `erqa-0148` | 7.16 MB | Yes | No |
+| `erqa-0149` | 8.82 MB | Yes | No |
+
+The 13.80 MB image is outside both experimental splits. The largest parity image is 8.82 MB. The tasks run on CPU. `erqa-direct` sends requests from the host. Container agents need their own API access.
 
 ## Installation / Prerequisites
 
-Use Python 3.13, uv and Docker with Compose v2. The locked parity extra installs Harbor 0.30.0 and the SDK dependencies for importing the upstream script. Run `uv run --frozen --extra parity pytest -q` for local tests. The generator alone works with `uv sync --frozen`.
+Use Python 3.13, uv and Docker with Compose v2. The locked parity extra installs Harbor 0.30.0 and the SDK dependencies for importing the upstream script. Run `uv run --frozen pytest -q` for local tests. For generation alone, use `uv sync --frozen --no-dev`.
 
 ## Troubleshooting
 

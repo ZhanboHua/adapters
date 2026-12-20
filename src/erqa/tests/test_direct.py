@@ -8,7 +8,7 @@ import httpx
 import pytest
 from harbor.models.agent.context import AgentContext
 
-from erqa.parity_agent import ErqaDirect, load_parts
+from erqa.parity_agent import ErqaDirect, load_parts, record_usage
 from erqa.provider import MODELS, Route, parse, query, request
 
 
@@ -288,7 +288,7 @@ def test_neon_replay_preserves_previous_limit():
     assert current == {**previous, "generationConfig": {"maxOutputTokens": 131_072}}
 
 
-def test_incomplete_direct(tmp_path, monkeypatch):
+def test_truncated_direct(tmp_path, monkeypatch):
     model = "deepseek-v4.1-flash"
     monkeypatch.setenv("ERQA_DEEPSEEK_BASE_URL", "https://example.invalid")
     monkeypatch.setenv("ERQA_DEEPSEEK_API_KEY", "dummy")
@@ -305,17 +305,15 @@ def test_incomplete_direct(tmp_path, monkeypatch):
     with (
         patch("erqa.parity_agent.load_parts", return_value=["q"]),
         patch("httpx.AsyncClient.post", new=AsyncMock(return_value=response)) as call,
-        pytest.raises(RuntimeError, match="Incomplete"),
     ):
         asyncio.run(agent.run("q", env, AgentContext()))
     assert call.await_args is not None
     assert call.await_args.kwargs["json"]["max_tokens"] == 131_072
-    env.upload_file.assert_not_awaited()
-    assert not (tmp_path / "response.json").exists()
-    log = (tmp_path / "errors.jsonl").read_text()
-    assert all(x not in log for x in ("dummy", "example.invalid", "partial", "private"))
-    row = json.loads(log)
-    assert row["usage"] == {"completion_tokens": 131_072}
+    env.upload_file.assert_awaited_once()
+    assert not (tmp_path / "errors.jsonl").exists()
+    row = json.loads((tmp_path / "response.json").read_text(encoding="utf-8"))
+    assert row["answer"] == "partial"
+    assert row["output_limit_reached"] is True
     assert row["finish_reason"] == "length"
     assert row["resolved_model"] == model
     assert row["http_status"] == 200
@@ -376,3 +374,211 @@ def test_provider_timeouts():
     assert send.await_args is not None
     timeout = send.await_args.args[0].extensions["timeout"]
     assert timeout == {"connect": 20, "read": 1200, "write": 480, "pool": 480}
+
+
+def test_route_override_and_provider_prefix(monkeypatch):
+    monkeypatch.setenv("ERQA_GPT_BASE_URL", "https://example.invalid")
+    monkeypatch.setenv("ERQA_GPT_API_KEY", "dummy")
+    monkeypatch.delenv("ERQA_GPT_PROTOCOL", raising=False)
+    assert Route.from_env("openai/gpt-6.3-astra") == Route.from_env("gpt-6.3-astra")
+    with pytest.raises(ValueError, match="ERQA_GPT_PROTOCOL"):
+        Route.from_env("gpt-5")
+    monkeypatch.setenv("ERQA_GPT_PROTOCOL", "responses")
+    route = Route.from_env("openai/gpt-5")
+    assert request(route, ["q"])[2]["model"] == "gpt-5"
+    assert route.protocol == "responses"
+    with pytest.raises(ValueError, match="model ID"):
+        Route.from_env("provider/../../foo")
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "text", "limited"),
+    [
+        ("messages", {"stop_reason": "refusal", "content": []}, "", False),
+        (
+            "messages",
+            {
+                "stop_reason": "max_tokens",
+                "content": [{"type": "text", "text": "some text"}],
+            },
+            "some text",
+            True,
+        ),
+        ("gemini", {"candidates": [{"finishReason": "MAX_TOKENS"}]}, "", True),
+        (
+            "chat",
+            {"choices": [{"finish_reason": "length", "message": {"content": None}}]},
+            "",
+            True,
+        ),
+        (
+            "responses",
+            {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [{"type": "reasoning"}],
+            },
+            "",
+            True,
+        ),
+    ],
+)
+def test_explicit_model_stop(kind, payload, text, limited):
+    field = "modelVersion" if kind == "gemini" else "model"
+    route = Route("model", kind, "https://example.invalid", "dummy")
+    response = httpx.Response(200, json={field: "model", **payload})
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=response)):
+        result = asyncio.run(query(route, ["q"]))
+    assert result["answer"] == text
+    assert result.get("output_limit_reached", False) is limited
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        (
+            {
+                "promptTokenCount": 1206,
+                "candidatesTokenCount": 2,
+                "thoughtsTokenCount": 47473,
+                "cachedContentTokenCount": 211,
+            },
+            (1206, 211, 47475),
+        ),
+        (
+            {
+                "input_tokens": 4,
+                "cache_creation_input_tokens": 5,
+                "cache_read_input_tokens": 10,
+                "output_tokens": 1,
+            },
+            (19, 10, 1),
+        ),
+        (
+            {
+                "prompt_tokens": 43,
+                "prompt_cache_hit_tokens": 7,
+                "completion_tokens": 21,
+            },
+            (43, 7, 21),
+        ),
+        (
+            {
+                "input_tokens": 42,
+                "input_tokens_details": {"cached_tokens": 12},
+                "output_tokens": 8,
+                "output_tokens_details": {"reasoning_tokens": 6},
+            },
+            (42, 12, 8),
+        ),
+        (
+            {
+                "prompt_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 3},
+                "completion_tokens": 6,
+            },
+            (11, 3, 6),
+        ),
+        (
+            {
+                "prompt_tokens": 374,
+                "input_tokens": 374,
+                "cache_read_input_tokens": 256,
+                "completion_tokens": 128,
+            },
+            (374, 256, 128),
+        ),
+        ({}, (None, None, None)),
+    ],
+)
+def test_usage_totals(usage, expected):
+    ctx = AgentContext()
+    record_usage(ctx, usage)
+    assert (ctx.n_input_tokens, ctx.n_cache_tokens, ctx.n_output_tokens) == expected
+
+
+@pytest.mark.parametrize(
+    ("model", "provider", "path", "auth"),
+    [
+        (
+            "gemini-4-neon",
+            "google",
+            "/v1beta/models/gemini-4-neon:generateContent",
+            "x-goog-api-key",
+        ),
+        ("claude-opus-5-5", "anthropic", "/v1/messages", "x-api-key"),
+        ("gpt-6.3-astra", "openai", "/v1/responses", "Authorization"),
+        ("deepseek-v4.1-flash", "deepseek", "/v1/chat/completions", "Authorization"),
+    ],
+)
+def test_native_and_custom_routes(monkeypatch, model, provider, path, auth):
+    family = "ERQA_" + model.split("-")[0].upper()
+    monkeypatch.delenv(family + "_PROTOCOL", raising=False)
+    monkeypatch.delenv(family + "_EXPECTED_MODEL", raising=False)
+    monkeypatch.setenv(family + "_BASE_URL", "https://native.invalid")
+    monkeypatch.setenv(family + "_API_KEY", "native-key")
+    native = Route.from_env(f"{provider}/{model}")
+    parts = ["a", b"1", "b", b"2"]
+    url, headers, body = request(native, parts)
+    assert url == "https://native.invalid" + path
+    assert (
+        headers[auth] == ("Bearer " if auth == "Authorization" else "") + "native-key"
+    )
+
+    base = "https://custom.invalid/team"
+    version = "/v1beta/" if provider == "google" else "/v1/"
+    monkeypatch.setenv(family + "_BASE_URL", base + version)
+    monkeypatch.setenv(family + "_API_KEY", "custom-key")
+    custom = Route.from_env(f"custom/{model}")
+    other_url, other_headers, other_body = request(custom, parts)
+    assert other_url == base + path
+    assert other_headers[auth] == headers[auth].replace("native-key", "custom-key")
+    assert other_body == body
+    assert "custom.invalid" not in repr(custom) and "custom-key" not in repr(custom)
+
+
+@pytest.mark.parametrize("missing", ["BASE_URL", "API_KEY"])
+def test_incomplete_route_never_falls_back(monkeypatch, missing):
+    monkeypatch.setenv("ERQA_GPT_BASE_URL", "https://custom.invalid")
+    monkeypatch.setenv("ERQA_GPT_API_KEY", "custom-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://unused.invalid")
+    monkeypatch.delenv("ERQA_GPT_PROTOCOL", raising=False)
+    monkeypatch.delenv("ERQA_GPT_" + missing)
+    with pytest.raises(ValueError, match="ERQA_GPT_" + missing):
+        Route.from_env("openai/gpt-6.3-astra")
+
+
+@pytest.mark.parametrize("field", ["metadata", "answer", "finish", "transport"])
+def test_private_route_values_never_reach_receipts(tmp_path, field):
+    route = Route("model", "chat", "https://private.invalid/team", "test-secret")
+    echoed = f"{route.base_url} {route.key}"
+    data = {
+        "model": route.model,
+        "choices": [
+            {
+                "message": {"content": echoed if field == "answer" else "A"},
+                "finish_reason": echoed if field == "finish" else "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 23,
+            "prompt_tokens_details": {"cached_tokens": 11, "debug": [echoed]},
+            route.key: 99,
+        },
+    }
+    log = tmp_path / "errors.jsonl"
+    post = AsyncMock(return_value=httpx.Response(200, json=data))
+    if field == "transport":
+        post.side_effect = httpx.InvalidURL(echoed)
+    with patch("httpx.AsyncClient.post", new=post):
+        if field == "metadata":
+            receipt = asyncio.run(query(route, ["q"], error_log=log))
+            assert receipt["usage"]["prompt_tokens"] == 23
+            assert receipt["usage"]["prompt_tokens_details"]["cached_tokens"] == 11
+            saved = json.dumps(receipt)
+        else:
+            with pytest.raises(RuntimeError) as exc:
+                asyncio.run(query(route, ["q"], error_log=log))
+            saved = str(exc.value) + log.read_text(encoding="utf-8")
+    assert "private.invalid" not in saved and route.key not in saved

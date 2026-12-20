@@ -6,6 +6,10 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from harbor.models.dataset.manifest import DatasetManifest
+from harbor.models.task.task import Task
+from harbor.publisher.packager import Packager
+
 from erqa.dataset import load_split, source_bytes
 
 
@@ -38,7 +42,23 @@ def files(directory):
     }
 
 
-def check(source: Path, datasets: Path):
+def check_manifest(root: Path, names: list[str]) -> None:
+    manifest = DatasetManifest.from_toml_file(root / "dataset.toml")
+    expected = {
+        Task(root / name).name: "sha256:"
+        + Packager.compute_content_hash(root / name)[0]
+        for name in names
+    }
+    actual = {task.name: task.digest for task in manifest.tasks}
+    if (
+        manifest.dataset.name != "google-deepmind/erqa"
+        or len(manifest.tasks) != len(names)
+        or actual != expected
+    ):
+        raise ValueError(f"Missing, duplicate or stale tasks in {root}/dataset.toml")
+
+
+def check(source: Path, datasets: Path, require_manifests: bool = False):
     data = source_bytes(source)
     full = load_split(data, "full")
     chosen = stratify(full)
@@ -57,6 +77,8 @@ def check(source: Path, datasets: Path):
         root = datasets / ("erqa" if split == "full" else f"erqa-{split}")
         if sorted(p.name for p in root.glob("erqa-*")) != [item.name for item in items]:
             raise ValueError(f"Wrong tasks in {root}")
+        if (root / "dataset.toml").exists() or (require_manifests and split != "smoke"):
+            check_manifest(root, [item.name for item in items])
         for item in items:
             if split != "full" and files(root / item.name) != files(
                 datasets / "erqa" / item.name
@@ -77,4 +99,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--datasets", type=Path, required=True)
+    parser.add_argument(
+        "--require-manifests",
+        action="store_true",
+        help="Require full and parity manifests",
+    )
     check(**vars(parser.parse_args()))

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +26,7 @@ Part = str | bytes
 class Route:
     model: str
     protocol: str
-    base_url: str
+    base_url: str = field(repr=False)
     key: str = field(repr=False)
     expected_model: str | None = None
 
@@ -40,16 +41,26 @@ class Route:
     def validate_model(self, resolved: object) -> None:
         expected = self.model if self.expected_model is None else self.expected_model
         if resolved != expected:
-            raise RuntimeError(
-                f"Missing or unexpected model ID (expected {expected!r})"
-            )
+            raise RuntimeError("Missing or unexpected model ID")
 
     @classmethod
     def from_env(cls, model: str) -> "Route":
-        prefix = "ERQA_" + model.split("-")[0].upper()
+        # A Harbor provider prefix is routing metadata, not part of the API ID.
+        if not re.fullmatch(r"(?:[\w.-]+/)?[a-zA-Z0-9][a-zA-Z0-9._:-]*", model):
+            raise ValueError("Expected a model ID or provider/model ID")
+        model = model.rsplit("/", 1)[-1]
+        prefix = "ERQA_" + model.split("-", 1)[0].upper()
+        protocol = os.getenv(prefix + "_PROTOCOL") or MODELS.get(model)
+        if not protocol or protocol not in MODELS.values():
+            raise ValueError(
+                f"Set {prefix}_PROTOCOL to gemini, responses, messages or chat"
+            )
+        for suffix in ("_BASE_URL", "_API_KEY"):
+            if not os.getenv(prefix + suffix, "").strip():
+                raise ValueError(f"Set {prefix}{suffix} before running ERQA")
         return cls(
             model,
-            os.getenv(prefix + "_PROTOCOL", MODELS[model]),
+            protocol,
             os.environ[prefix + "_BASE_URL"],
             os.environ[prefix + "_API_KEY"],
             os.getenv(prefix + "_EXPECTED_MODEL"),
@@ -84,10 +95,17 @@ def request(
     if max_tokens is None:
         max_tokens = route.max_output_tokens
     base = route.base_url.rstrip("/")
-    endpoint = urlsplit(base)
+    try:
+        endpoint = urlsplit(base)
+        # Validate the port here so parser errors cannot echo the supplied URL.
+        _ = endpoint.port
+    except ValueError:
+        raise ValueError("Invalid API base") from None
     if (
         endpoint.scheme != "https"
-        or endpoint.username
+        or not endpoint.hostname
+        or endpoint.username is not None
+        or any(c.isspace() for c in base)
         or endpoint.query
         or endpoint.fragment
     ):
@@ -173,7 +191,10 @@ def parse(kind: str, data: dict) -> tuple[str, str]:
             if x["type"] in ("output_text", "refusal")
         ), data["status"]
     if kind == "messages":
-        return "".join(x["text"] for x in data["content"] if x["type"] == "text"), data[
+        content = data["content"]
+        if not isinstance(content, list):
+            raise TypeError("Invalid message content")
+        return "".join(x["text"] for x in content if x["type"] == "text"), data[
             "stop_reason"
         ]
     choice = data["choices"][0]
@@ -216,6 +237,23 @@ async def query(
         receipt["requested_reasoning_effort"] = effort
     start = time.monotonic()
 
+    # Compatible servers may echo request details in extra response fields.
+    host = urlsplit(url).hostname
+
+    def private(value: str) -> bool:
+        return bool(route.key and route.key in value) or bool(
+            host and host in value.lower()
+        )
+
+    def clean_metadata(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: clean_metadata(v) for k, v in value.items() if not private(k)}
+        if isinstance(value, list):
+            return [clean_metadata(v) for v in value]
+        if isinstance(value, str) and private(value):
+            return "[redacted]"
+        return value
+
     def failure(reason: str) -> RuntimeError:
         if error_log is not None:
             receipt.update(error=reason, elapsed_sec=round(time.monotonic() - start, 3))
@@ -229,7 +267,7 @@ async def query(
     ) as client:
         try:
             response = await client.post(url, json=payload, headers=headers)
-        except httpx.HTTPError as err:
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as err:
             raise failure(type(err).__name__) from None
     receipt["http_status"] = response.status_code
     if response.status_code != 200:
@@ -243,28 +281,52 @@ async def query(
     usage = data.get("usage", data.get("usageMetadata"))
     if not isinstance(usage, dict):
         usage = {}
-    # Keep token counts without copying provider messages or partial answers.
+    # Retain nested billing counters, but never persist echoed connection details.
+    usage = clean_metadata(usage)
     receipt["usage"] = {k: v for k, v in usage.items() if isinstance(v, int)}
     resolved = data.get("modelVersion" if route.protocol == "gemini" else "model")
     try:
         route.validate_model(resolved)
     except RuntimeError as exc:
         raise failure(str(exc)) from None
+    if private(resolved):
+        raise failure("Invalid returned model ID")
     receipt["resolved_model"] = resolved
     reasoning = data.get(
         "output_config" if route.protocol == "messages" else "reasoning"
     )
     if effort and isinstance(reasoning, dict):
         reported = reasoning.get("effort")
-        if isinstance(reported, str):
+        if isinstance(reported, str) and not private(reported):
             receipt["reported_reasoning_effort"] = reported
     try:
         text, finish = parse(route.protocol, data)
     except (AttributeError, IndexError, KeyError, TypeError):
         raise failure("Malformed model response") from None
-    receipt["finish_reason"] = finish if isinstance(finish, str) else None
-    if finish not in ("stop", "completed", "end_turn", "STOP", "refusal") or (
-        not isinstance(text, str) or not text.strip()
+    if not isinstance(finish, str) or private(finish):
+        raise failure("Invalid finish reason")
+    receipt["finish_reason"] = finish
+    # Only explicit model decisions reach grading without a complete answer.
+    reason = data.get("incomplete_details")
+    truncated = (route.protocol, finish) in (
+        ("chat", "length"),
+        ("messages", "max_tokens"),
+        ("gemini", "MAX_TOKENS"),
+    ) or (
+        route.protocol == "responses"
+        and finish == "incomplete"
+        and isinstance(reason, dict)
+        and reason.get("reason") == "max_output_tokens"
+    )
+    refused = route.protocol == "messages" and finish == "refusal"
+    if data.get("error") or not isinstance(text, str):
+        raise failure("Malformed model response")
+    if private(text):
+        raise failure("Provider echoed private connection details")
+    if truncated:
+        receipt["output_limit_reached"] = True
+    elif not refused and (
+        finish not in ("stop", "completed", "end_turn", "STOP") or not text.strip()
     ):
         raise failure("Incomplete model response")
     return {
