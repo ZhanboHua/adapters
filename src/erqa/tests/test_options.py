@@ -14,7 +14,7 @@ from harbor.models.trial.config import AgentConfig
 
 from erqa.options import ErqaOptions
 from erqa.parity_agent import ErqaDirect
-from erqa.provider import MODELS, Route, query, request
+from erqa.provider import MODELS, Route, input_tokens, query, request, validate_answer
 
 AGENT = "erqa.parity_agent:ErqaDirect"
 
@@ -153,6 +153,35 @@ def test_reported_usage_includes_cache_when_checking_limit(tmp_path, monkeypatch
         asyncio.run(query(route, ["q"], error_log=log))
     error = json.loads(log.read_text(encoding="utf-8"))
     assert error["max_input_tokens"] == 10 and "answer" not in error
+
+
+def test_cached_answer_with_null_usage():
+    receipt = {
+        "http_status": 200,
+        "answer": "A",
+        "finish_reason": "stop",
+        "max_input_tokens": 10,
+        "usage": None,
+    }
+    assert validate_answer("chat", receipt) == "A"
+    with pytest.raises(RuntimeError, match="Incomplete"):
+        validate_answer("chat", {**receipt, "finish_reason": "end_turn"})
+    with pytest.raises(RuntimeError, match="Reported input"):
+        validate_answer("chat", {**receipt, "usage": {"prompt_tokens": 11}})
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": "11"},
+        {"promptTokenCount": True},
+        {"input_tokens": 11, "cache_read_input_tokens": -1},
+    ],
+)
+def test_invalid_counts_only_block_an_explicit_input_limit(usage):
+    assert input_tokens(usage) is None
+    with pytest.raises(RuntimeError, match="Invalid input token count"):
+        input_tokens(usage, limit=10)
 
 
 def test_same_kwargs_same_requests_and_cache(tmp_path, monkeypatch):

@@ -299,19 +299,33 @@ def parse(kind: str, data: dict) -> tuple[str, str]:
     raise ValueError("Unrecognized protocol")
 
 
-def input_tokens(usage: dict) -> int | None:
-    """Include cache reads and writes once, as in Harbor's AgentContext."""
-    if "promptTokenCount" in usage:
-        return usage["promptTokenCount"]
-    if "prompt_tokens" in usage:
-        return usage["prompt_tokens"]
-    if "cache_read_input_tokens" in usage or "cache_creation_input_tokens" in usage:
-        return (
-            (usage.get("input_tokens") or 0)
-            + (usage.get("cache_read_input_tokens") or 0)
-            + (usage.get("cache_creation_input_tokens") or 0)
+def input_tokens(usage: dict | None, *, limit: int | None = None) -> int | None:
+    """Prefer a prompt total over separate Messages counters to avoid double counting."""
+    if not isinstance(usage, dict):
+        return None
+    if usage.get("promptTokenCount") is not None:
+        counts = [usage["promptTokenCount"]]
+    elif usage.get("prompt_tokens") is not None:
+        counts = [usage["prompt_tokens"]]
+    else:
+        keys = (
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
         )
-    return usage.get("input_tokens")
+        counts = [usage[key] for key in keys if usage.get(key) is not None]
+    if not counts:
+        return None
+    if any(type(n) is not int or n < 0 for n in counts):
+        if limit is not None:
+            raise RuntimeError("Invalid input token count")
+        return None
+    total = sum(counts)
+    if limit is not None and total > limit:
+        raise RuntimeError(
+            f"Reported input ({total}) exceeds max_input_tokens ({limit})"
+        )
+    return total
 
 
 def validate_answer(protocol: str, receipt: dict) -> str:
@@ -326,11 +340,7 @@ def validate_answer(protocol: str, receipt: dict) -> str:
         raise RuntimeError("Malformed model response")
     limit = receipt.get("max_input_tokens")
     if limit is not None:
-        actual = input_tokens(receipt.get("usage", {}))
-        if actual is not None and actual > limit:
-            raise RuntimeError(
-                f"Reported input ({actual}) exceeds max_input_tokens ({limit})"
-            )
+        input_tokens(receipt.get("usage"), limit=limit)
     limited = receipt.get("output_limit_reached", False)
     if limited is True and finish == TOKEN_LIMIT[protocol]:
         return answer
