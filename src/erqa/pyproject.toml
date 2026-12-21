@@ -17,10 +17,12 @@ parity = [
     "httpx>=0.28",
     "harbor==0.30.0",
     "google-genai>=3.11.1",
+    "litellm",
+    "pydantic>=2",
 ]
 
 [dependency-groups]
-dev = ["harbor==0.30.0", "httpx>=0.28", "pytest>=8", "ruff", "ty"]
+dev = ["harbor==0.30.0", "httpx>=0.28", "litellm", "pydantic>=2", "pytest>=8", "ruff", "ty"]
 
 [project.scripts]
 erqa = "erqa.main:main"

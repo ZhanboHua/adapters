@@ -6,10 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-from .provider import Part, Route, query
+from .options import ErqaOptions
+from .provider import Part, Route, input_tokens, query
 
 
 def load_parts(inputs: Path) -> list[Part]:
@@ -34,8 +36,12 @@ def load_parts(inputs: Path) -> list[Part]:
 
 def record_usage(context: AgentContext, usage: dict) -> None:
     """Count cache reads within input and reasoning within output, once."""
-    if "promptTokenCount" in usage or "candidatesTokenCount" in usage:
-        context.n_input_tokens = usage.get("promptTokenCount")
+    context.n_input_tokens = input_tokens(usage)
+    if usage.keys() & {
+        "promptTokenCount",
+        "candidatesTokenCount",
+        "thoughtsTokenCount",
+    }:
         context.n_cache_tokens = usage.get("cachedContentTokenCount")
         if "candidatesTokenCount" in usage or "thoughtsTokenCount" in usage:
             context.n_output_tokens = (usage.get("candidatesTokenCount") or 0) + (
@@ -48,13 +54,7 @@ def record_usage(context: AgentContext, usage: dict) -> None:
         "cache_read_input_tokens" in usage or "cache_creation_input_tokens" in usage
     ):
         context.n_cache_tokens = usage.get("cache_read_input_tokens") or 0
-        context.n_input_tokens = (
-            (usage.get("input_tokens") or 0)
-            + context.n_cache_tokens
-            + (usage.get("cache_creation_input_tokens") or 0)
-        )
     else:
-        context.n_input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
         details = usage.get("input_tokens_details") or usage.get(
             "prompt_tokens_details"
         )
@@ -67,6 +67,10 @@ def record_usage(context: AgentContext, usage: dict) -> None:
 
 
 class ErqaDirect(BaseAgent):
+    capabilities = AgentCapabilities(reasoning_effort=True)
+    options_model = ErqaOptions
+    options: ErqaOptions
+
     @staticmethod
     def name() -> str:
         return "erqa-direct"
@@ -82,7 +86,7 @@ class ErqaDirect(BaseAgent):
     ) -> None:
         if not self.model_name:
             raise ValueError("Missing model for erqa-direct")
-        route = Route.from_env(self.model_name)
+        route = Route.from_env(self.model_name, self.options)
         with TemporaryDirectory(dir=self.logs_dir) as tmp:
             inputs = Path(tmp) / "input"
             await environment.download_dir("/app/input", inputs)
@@ -96,4 +100,15 @@ class ErqaDirect(BaseAgent):
             )
             await environment.upload_file(output, "/app/answer.txt")
         record_usage(context, result["usage"])
+        rates = self.options.model_info
+        if (
+            rates.input_cost_per_token is not None
+            and rates.output_cost_per_token is not None
+            and context.n_input_tokens is not None
+            and context.n_output_tokens is not None
+        ):
+            context.cost_usd = (
+                context.n_input_tokens * rates.input_cost_per_token
+                + context.n_output_tokens * rates.output_cost_per_token
+            )
         context.metadata = {k: v for k, v in result.items() if k != "answer"}

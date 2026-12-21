@@ -11,5 +11,11 @@ agents:
   # - name: nop
   # - import_path: erqa.parity_agent:ErqaDirect
   #   model_name: gpt-6.3-astra
+  #   kwargs:
+  #     model_info:
+  #       max_input_tokens: 131072
+  #       max_output_tokens: 8192
+  #     reasoning_effort: high
+  #     temperature: 0
 datasets:
   - path: datasets/erqa

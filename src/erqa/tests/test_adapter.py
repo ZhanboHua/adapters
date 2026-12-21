@@ -62,7 +62,7 @@ def test_integrity(tmp_path):
 
 def test_splits():
     def manifest(split):
-        with (MANIFESTS / f"{split}.csv").open() as f:
+        with (MANIFESTS / f"{split}.csv").open(encoding="utf-8", newline="") as f:
             return list(csv.DictReader(f))
 
     smoke, parity = manifest("smoke-8"), manifest("parity-40")
@@ -96,7 +96,7 @@ def test_generation(tmp_path, monkeypatch):
         main()
         task = tmp_path / "erqa-0017"
         assert not (tmp_path / "erqa-0018").exists()
-        config = tomllib.loads((task / "task.toml").read_text())
+        config = tomllib.loads((task / "task.toml").read_text(encoding="utf-8"))
         assert config["task"]["name"] == "google-deepmind/erqa-0017"
         assert config["agent"]["timeout_sec"] == 1320
         assert config["verifier"]["network_mode"] == "no-network"
@@ -107,7 +107,9 @@ def test_generation(tmp_path, monkeypatch):
         public = task / "environment"
         assert not (public / "docker-compose.yaml").exists()
         assert (public / "answer.txt").read_bytes() == b""
-        assert set(json.loads((public / "input/question.json").read_text())) == {
+        assert set(
+            json.loads((public / "input/question.json").read_text(encoding="utf-8"))
+        ) == {
             "question",
             "content",
             "visual_indices",
@@ -152,14 +154,14 @@ def test_exact_match(tmp_path):
     ],
 )
 def test_reward_file(tmp_path, output, status, expected):
-    script = (TEMPLATE / "tests/test.sh").read_text()
+    script = (TEMPLATE / "tests/test.sh").read_text(encoding="utf-8")
     reward = tmp_path / "reward.txt"
     script = script.replace("python3 -I /tests/verify.py", output).replace(
         "/logs/verifier/reward.txt", "reward.txt"
     )
     result = subprocess.run(["sh", "-c", script], cwd=tmp_path, check=False)
     assert result.returncode == status
-    assert (reward.read_text() if reward.exists() else None) == expected
+    assert (reward.read_text(encoding="utf-8") if reward.exists() else None) == expected
 
 
 def test_incremental_generation(tmp_path, monkeypatch):

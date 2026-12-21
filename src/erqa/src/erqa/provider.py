@@ -13,11 +13,25 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .options import ErqaOptions
+
 MODELS = {
     "gemini-4-neon": "gemini",
     "gpt-6.3-astra": "responses",
     "claude-opus-5-5": "messages",
     "deepseek-v4.1-flash": "chat",
+}
+COMPLETED = {
+    "gemini": "STOP",
+    "responses": "completed",
+    "messages": "end_turn",
+    "chat": "stop",
+}
+TOKEN_LIMIT = {
+    "gemini": "MAX_TOKENS",
+    "responses": "incomplete",
+    "messages": "max_tokens",
+    "chat": "length",
 }
 Part = str | bytes
 
@@ -29,14 +43,44 @@ class Route:
     base_url: str = field(repr=False)
     key: str = field(repr=False)
     expected_model: str | None = None
+    options: ErqaOptions = field(default_factory=ErqaOptions)
+    env_output_limit: int | None = None
 
     @property
     def max_output_tokens(self) -> int:
-        return 128_000 if self.model == "claude-opus-5-5" else 131_072
+        default = 128_000 if self.model == "claude-opus-5-5" else 131_072
+        return (
+            self.options.model_info.max_output_tokens
+            or self.env_output_limit
+            or default
+        )
+
+    @property
+    def effort(self) -> str | None:
+        effort = self.options.reasoning_effort
+        if effort == "default" or self.options.max_thinking_tokens is not None:
+            return None
+        if effort is not None:
+            return effort
+        # Preserve the two explicit effort settings in the recorded experiment.
+        if self.model == "gpt-6.3-astra" and self.protocol in ("chat", "responses"):
+            return "high"
+        if self.model == "claude-opus-5-5" and self.protocol == "messages":
+            return "high"
+        return None
 
     def __post_init__(self) -> None:
         if self.expected_model is not None and not self.expected_model.strip():
             raise ValueError("Expected model ID cannot be blank")
+
+        budget = self.options.max_thinking_tokens
+        if budget is not None:
+            if self.protocol not in ("messages", "gemini"):
+                raise ValueError("max_thinking_tokens requires Messages or Gemini")
+            if self.protocol == "messages" and budget < 1024:
+                raise ValueError("Messages requires max_thinking_tokens >= 1024")
+        if self.protocol == "gemini" and self.effort in ("none", "max"):
+            raise ValueError("Unsupported Gemini reasoning_effort")
 
     def validate_model(self, resolved: object) -> None:
         expected = self.model if self.expected_model is None else self.expected_model
@@ -44,26 +88,37 @@ class Route:
             raise RuntimeError("Missing or unexpected model ID")
 
     @classmethod
-    def from_env(cls, model: str) -> "Route":
+    def from_env(cls, model: str, options: ErqaOptions | None = None) -> "Route":
         # A Harbor provider prefix is routing metadata, not part of the API ID.
         if not re.fullmatch(r"(?:[\w.-]+/)?[a-zA-Z0-9][a-zA-Z0-9._:-]*", model):
             raise ValueError("Expected a model ID or provider/model ID")
         model = model.rsplit("/", 1)[-1]
-        prefix = "ERQA_" + model.split("-", 1)[0].upper()
+        family = re.sub(r"[^A-Z0-9_]", "_", model.split("-", 1)[0].upper())
+        prefix = f"ERQA_{family}"
         protocol = os.getenv(prefix + "_PROTOCOL") or MODELS.get(model)
-        if not protocol or protocol not in MODELS.values():
+        if protocol not in COMPLETED:
             raise ValueError(
                 f"Set {prefix}_PROTOCOL to gemini, responses, messages or chat"
             )
         for suffix in ("_BASE_URL", "_API_KEY"):
             if not os.getenv(prefix + suffix, "").strip():
                 raise ValueError(f"Set {prefix}{suffix} before running ERQA")
+        options = options or ErqaOptions()
+        limit_name = prefix + "_MAX_OUTPUT_TOKENS"
+        raw_limit = os.getenv(limit_name)
+        limit = None
+        if options.model_info.max_output_tokens is None and raw_limit is not None:
+            if not re.fullmatch(r"0*[1-9][0-9]*", raw_limit):
+                raise ValueError(f"{limit_name} must be a positive integer")
+            limit = int(raw_limit)
         return cls(
             model,
             protocol,
             os.environ[prefix + "_BASE_URL"],
             os.environ[prefix + "_API_KEY"],
-            os.getenv(prefix + "_EXPECTED_MODEL"),
+            expected_model=os.getenv(prefix + "_EXPECTED_MODEL"),
+            options=options,
+            env_output_limit=limit,
         )
 
 
@@ -89,11 +144,28 @@ def encode(part: Part, protocol: str) -> dict:
     return {"type": "image_url", "image_url": {"url": url}}
 
 
+def check_context(route: Route, parts: list[Part]) -> None:
+    """Use Terminus 2's local estimate without dropping text or images."""
+    limit = route.options.model_info.max_input_tokens
+    if limit is None:
+        return
+    from litellm.utils import token_counter
+
+    message = {"role": "user", "content": [encode(part, "chat") for part in parts]}
+    estimate = token_counter(model=route.model, messages=[message])
+    if estimate > limit:
+        raise ValueError(
+            f"Estimated input ({estimate}) exceeds max_input_tokens ({limit})"
+        )
+
+
 def request(
     route: Route, parts: list[Part], max_tokens: int | None = None
 ) -> tuple[str, dict, dict]:
     if max_tokens is None:
         max_tokens = route.max_output_tokens
+    if type(max_tokens) is not int or max_tokens < 1:
+        raise ValueError("Output limit must be a positive integer")
     base = route.base_url.rstrip("/")
     try:
         endpoint = urlsplit(base)
@@ -111,8 +183,20 @@ def request(
     ):
         raise ValueError("Use an HTTPS API base without credentials or query strings.")
     kind = route.protocol
+    check_context(route, parts)
+    effort = route.effort
+    budget = route.options.max_thinking_tokens
+    if budget is not None and budget >= max_tokens:
+        raise ValueError("max_thinking_tokens must be smaller than max_output_tokens")
+    settings: dict[str, Any] = {}
+    if route.options.temperature is not None:
+        settings["temperature"] = route.options.temperature
     content = [encode(part, kind) for part in parts]
     if kind == "gemini":
+        if effort:
+            settings["thinkingConfig"] = {"thinkingLevel": effort.upper()}
+        elif budget is not None:
+            settings["thinkingConfig"] = {"thinkingBudget": budget}
         base = base.removesuffix("/v1")
         if not base.endswith("/v1beta"):
             base += "/v1beta"
@@ -121,14 +205,17 @@ def request(
             {"x-goog-api-key": route.key},
             {
                 "contents": [{"role": "user", "parts": content}],
-                "generationConfig": {"maxOutputTokens": max_tokens},
+                "generationConfig": {"maxOutputTokens": max_tokens, **settings},
             },
         )
     if not base.endswith("/v1"):
         base += "/v1"
     messages = [{"role": "user", "content": content}]
-    astra = route.model == "gpt-6.3-astra"
     if kind == "messages":
+        if effort:
+            settings["output_config"] = {"effort": effort}
+        elif budget is not None:
+            settings["thinking"] = {"type": "enabled", "budget_tokens": budget}
         return (
             base + "/messages",
             {"x-api-key": route.key, "anthropic-version": "2023-06-01"},
@@ -136,15 +223,13 @@ def request(
                 "model": route.model,
                 "messages": messages,
                 "max_tokens": max_tokens,
-                **(
-                    {"output_config": {"effort": "high"}}
-                    if route.model == "claude-opus-5-5"
-                    else {}
-                ),
+                **settings,
             },
         )
     headers = {"Authorization": "Bearer " + route.key}
     if kind == "responses":
+        if effort:
+            settings["reasoning"] = {"effort": effort}
         return (
             base + "/responses",
             headers,
@@ -153,10 +238,12 @@ def request(
                 "input": messages,
                 "max_output_tokens": max_tokens,
                 "store": False,
-                **({"reasoning": {"effort": "high"}} if astra else {}),
+                **settings,
             },
         )
     if kind == "chat":
+        if effort:
+            settings["reasoning_effort"] = effort
         return (
             base + "/chat/completions",
             headers,
@@ -164,43 +251,94 @@ def request(
                 "model": route.model,
                 "messages": messages,
                 "max_tokens": max_tokens,
-                **({"reasoning_effort": "high"} if astra else {}),
+                **settings,
             },
         )
     raise ValueError("Unrecognized protocol")
 
 
+def _blocks(value: object) -> list:
+    if not isinstance(value, list):
+        raise TypeError("Expected a list of response blocks")
+    return value
+
+
 def parse(kind: str, data: dict) -> tuple[str, str]:
+    """Extract only visible text. Missing output at a token limit can be valid."""
     if kind == "gemini":
         message = data["candidates"][0]
-        return "".join(
-            x.get("text", "")
-            for x in message.get("content", {}).get("parts", [])
-            if not x.get("thought")
-        ), message["finishReason"]
+        content = message.get("content")
+        parts = content.get("parts") if content is not None else None
+        blocks = [] if parts is None else _blocks(parts)
+        text = "".join(x.get("text", "") for x in blocks if not x.get("thought"))
+        return text, message["finishReason"]
     if kind == "responses":
-        blocks = [
-            part
-            for x in data["output"]
-            if x["type"] == "message"
-            for part in x["content"]
-        ]
-        return "".join(
-            x.get("text", x.get("refusal", ""))
-            for x in blocks
-            if x["type"] in ("output_text", "refusal")
-        ), data["status"]
+        fragments = []
+        for item in _blocks(data["output"]):
+            if item["type"] != "message":
+                continue
+            for part in _blocks(item["content"]):
+                if part["type"] == "output_text":
+                    fragments.append(part["text"])
+                elif part["type"] == "refusal":
+                    fragments.append(part["refusal"])
+        return "".join(fragments), data["status"]
     if kind == "messages":
-        content = data["content"]
-        if not isinstance(content, list):
-            raise TypeError("Invalid message content")
-        return "".join(x["text"] for x in content if x["type"] == "text"), data[
-            "stop_reason"
-        ]
-    choice = data["choices"][0]
-    return choice["message"].get("content") or choice["message"].get(
-        "refusal"
-    ) or "", choice["finish_reason"]
+        blocks = _blocks(data["content"])
+        text = "".join(x["text"] for x in blocks if x["type"] == "text")
+        return text, data["stop_reason"]
+    if kind == "chat":
+        choice = data["choices"][0]
+        message = choice["message"]
+        if "content" not in message and "refusal" not in message:
+            raise TypeError("Missing chat content")
+        content, refusal = message.get("content"), message.get("refusal")
+        if not isinstance(content, str | None) or not isinstance(refusal, str | None):
+            raise TypeError("Invalid chat message")
+        return content or refusal or "", choice["finish_reason"]
+    raise ValueError("Unrecognized protocol")
+
+
+def input_tokens(usage: dict) -> int | None:
+    """Include cache reads and writes once, as in Harbor's AgentContext."""
+    if "promptTokenCount" in usage:
+        return usage["promptTokenCount"]
+    if "prompt_tokens" in usage:
+        return usage["prompt_tokens"]
+    if "cache_read_input_tokens" in usage or "cache_creation_input_tokens" in usage:
+        return (
+            (usage.get("input_tokens") or 0)
+            + (usage.get("cache_read_input_tokens") or 0)
+            + (usage.get("cache_creation_input_tokens") or 0)
+        )
+    return usage.get("input_tokens")
+
+
+def validate_answer(protocol: str, receipt: dict) -> str:
+    """Apply the same completion rules to new and cached answers."""
+    answer = receipt.get("answer")
+    finish = receipt.get("finish_reason")
+    if (
+        receipt.get("http_status") != 200
+        or receipt.get("error") is not None
+        or not isinstance(answer, str)
+    ):
+        raise RuntimeError("Malformed model response")
+    limit = receipt.get("max_input_tokens")
+    if limit is not None:
+        actual = input_tokens(receipt.get("usage", {}))
+        if actual is not None and actual > limit:
+            raise RuntimeError(
+                f"Reported input ({actual}) exceeds max_input_tokens ({limit})"
+            )
+    limited = receipt.get("output_limit_reached", False)
+    if limited is True and finish == TOKEN_LIMIT[protocol]:
+        return answer
+    refused = protocol == "messages" and finish == "refusal"
+    complete = finish == COMPLETED[protocol] and bool(answer.strip())
+    if limited is False and (refused or complete):
+        return answer
+    raise RuntimeError("Incomplete model response")
 
 
 def request_identity(route: Route, url: str, payload: dict) -> dict[str, str]:
@@ -228,13 +366,15 @@ async def query(
         **request_identity(route, url, payload),
         "max_output_tokens": max_tokens,
     }
-    effort = (
-        payload.get("reasoning", {}).get("effort")
-        or payload.get("reasoning_effort")
-        or payload.get("output_config", {}).get("effort")
-    )
+    effort = route.effort
     if effort:
         receipt["requested_reasoning_effort"] = effort
+    if route.options.temperature is not None:
+        receipt["temperature"] = route.options.temperature
+    if route.options.max_thinking_tokens is not None:
+        receipt["max_thinking_tokens"] = route.options.max_thinking_tokens
+    if route.options.model_info.max_input_tokens is not None:
+        receipt["max_input_tokens"] = route.options.model_info.max_input_tokens
     start = time.monotonic()
 
     # Compatible servers may echo request details in extra response fields.
@@ -306,32 +446,23 @@ async def query(
     if not isinstance(finish, str) or private(finish):
         raise failure("Invalid finish reason")
     receipt["finish_reason"] = finish
-    # Only explicit model decisions reach grading without a complete answer.
-    reason = data.get("incomplete_details")
-    truncated = (route.protocol, finish) in (
-        ("chat", "length"),
-        ("messages", "max_tokens"),
-        ("gemini", "MAX_TOKENS"),
-    ) or (
-        route.protocol == "responses"
-        and finish == "incomplete"
-        and isinstance(reason, dict)
-        and reason.get("reason") == "max_output_tokens"
-    )
-    refused = route.protocol == "messages" and finish == "refusal"
-    if data.get("error") or not isinstance(text, str):
+    if data.get("error") is not None:
         raise failure("Malformed model response")
     if private(text):
         raise failure("Provider echoed private connection details")
-    if truncated:
+    if finish == TOKEN_LIMIT[route.protocol]:
+        if route.protocol == "responses":
+            details = data.get("incomplete_details")
+            if (
+                not isinstance(details, dict)
+                or details.get("reason") != "max_output_tokens"
+            ):
+                raise failure("Incomplete model response")
         receipt["output_limit_reached"] = True
-    elif not refused and (
-        finish not in ("stop", "completed", "end_turn", "STOP") or not text.strip()
-    ):
-        raise failure("Incomplete model response")
-    return {
-        **receipt,
-        "answer": text,
-        "usage": usage,
-        "elapsed_sec": round(time.monotonic() - start, 3),
-    }
+    result = {**receipt, "answer": text, "usage": usage}
+    try:
+        validate_answer(route.protocol, result)
+    except RuntimeError as exc:
+        raise failure(str(exc)) from None
+    result["elapsed_sec"] = round(time.monotonic() - start, 3)
+    return result

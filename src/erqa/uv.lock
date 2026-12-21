@@ -919,12 +919,16 @@ parity = [
     { name = "google-genai" },
     { name = "harbor" },
     { name = "httpx" },
+    { name = "litellm" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "harbor" },
     { name = "httpx" },
+    { name = "litellm" },
+    { name = "pydantic" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "ty" },
@@ -936,7 +940,9 @@ requires-dist = [
     { name = "google-genai", marker = "extra == 'parity'", specifier = ">=3.11.1" },
     { name = "harbor", marker = "extra == 'parity'", specifier = "==0.30.0" },
     { name = "httpx", marker = "extra == 'parity'", specifier = ">=0.28" },
+    { name = "litellm", marker = "extra == 'parity'" },
     { name = "pillow", specifier = "==12.2.0" },
+    { name = "pydantic", marker = "extra == 'parity'", specifier = ">=2" },
     { name = "tensorflow", specifier = "==2.22.0" },
     { name = "tqdm", specifier = ">=4.67" },
 ]
@@ -946,6 +952,8 @@ provides-extras = ["parity"]
 dev = [
     { name = "harbor", specifier = "==0.30.0" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "litellm" },
+    { name = "pydantic", specifier = ">=2" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff" },
     { name = "ty" },

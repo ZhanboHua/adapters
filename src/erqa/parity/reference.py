@@ -14,8 +14,12 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from harbor.cli.utils import parse_kwargs
+
 from erqa.dataset import load_split, records, source_bytes
-from erqa.provider import Route, query, request, request_identity
+from erqa.options import ErqaOptions
+from erqa.parity_agent import ErqaDirect
+from erqa.provider import Route, query, request, request_identity, validate_answer
 
 HARNESS = "2fb26aa3b0c343b729c1ef2a864e64c60d58a2a6eae57664437282330debc8de"
 
@@ -104,9 +108,19 @@ def official(root: Path, split: str, respond):
     return summary[0]
 
 
-def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
+def run(
+    upstream: Path,
+    split: str,
+    model: str,
+    output: Path,
+    execute: bool,
+    agent_kwargs: list[str] | None = None,
+):
     """Resume an explicitly selected run only if existing requests still match."""
-    route = Route.from_env(model)
+    options = ErqaDirect.parse_options(parse_kwargs(agent_kwargs))
+    if not isinstance(options, ErqaOptions):
+        raise TypeError("Expected ERQA agent options")
+    route = Route.from_env(model, options)
     directory = output / split / route.model
     directory.mkdir(parents=True, exist_ok=True)
 
@@ -117,17 +131,20 @@ def run(upstream: Path, split: str, model: str, output: Path, execute: bool):
             url, _, body = request(route, parts)
             identity = request_identity(route, url, body)
             route.validate_model(receipt.get("resolved_model"))
-            if any(receipt.get(k) != v for k, v in identity.items()):
+            input_limit = route.options.model_info.max_input_tokens
+            if receipt.get("max_input_tokens") != input_limit or any(
+                receipt.get(k) != v for k, v in identity.items()
+            ):
                 raise ValueError(f"Configuration changed at {index}")
-        else:
-            if not execute:
-                raise ValueError(
-                    f"No saved response at {index}. Use --execute only for an approved live run."
-                )
-            error_log = directory / "errors" / f"{path.stem}.jsonl"
-            receipt = asyncio.run(query(route, parts, error_log=error_log))
-            with path.open("x", encoding="utf-8") as f:
-                json.dump(receipt, f, indent=2)
+            return validate_answer(route.protocol, receipt)
+        if not execute:
+            raise ValueError(
+                f"No saved response at {index}. Use --execute only for an approved live run."
+            )
+        error_log = directory / "errors" / f"{path.stem}.jsonl"
+        receipt = asyncio.run(query(route, parts, error_log=error_log))
+        with path.open("x", encoding="utf-8") as f:
+            json.dump(receipt, f, indent=2)
         return receipt["answer"]
 
     total, correct = official(upstream, split, answer)
@@ -144,6 +161,13 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--split", required=True, choices=["smoke", "parity"])
     parser.add_argument("--model", required=True, help="Model ID or provider/model")
+    parser.add_argument(
+        "--ak",
+        "--agent-kwarg",
+        dest="agent_kwargs",
+        action="append",
+        help="Repeatable key=value option, as in harbor run.",
+    )
     parser.add_argument(
         "--execute", action="store_true", help="Send missing requests to the provider"
     )
